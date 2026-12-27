@@ -1,0 +1,65 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-[#F4F9FE] text-[#0B1F3A] dark:bg-[#071426] dark:text-[#E3F2FD] transition-colors duration-150;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-[#AAC4F5]/70 bg-white shadow-[0_1px_2px_rgba(13,71,161,0.04)] dark:border-[#0D47A1]/50 dark:bg-[#0B1B36] dark:shadow-none;
+  }
+
+  .card-muted {
+    @apply rounded-xl border border-[#AAC4F5]/60 bg-[#E3F2FD]/65 dark:border-[#0D47A1]/45 dark:bg-[#0D47A1]/20;
+  }
+
+  .card-hover {
+    @apply card transition-colors duration-150 hover:border-[#2196F3] dark:hover:border-[#90CAF9];
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-[#0D47A1] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#2196F3] active:translate-y-px dark:bg-[#2196F3] dark:text-white dark:hover:bg-[#90CAF9] dark:hover:text-[#071E47] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-[#AAC4F5] bg-white px-4 py-2.5 text-sm font-semibold text-[#0D47A1] transition-colors hover:border-[#2196F3] hover:bg-[#E3F2FD]/60 dark:border-[#0D47A1]/70 dark:bg-[#0B1B36] dark:text-[#E3F2FD] dark:hover:bg-[#0D47A1]/40 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-[#0D47A1]/80 transition-colors hover:bg-[#E3F2FD] hover:text-[#0D47A1] dark:text-[#AAC4F5] dark:hover:bg-[#0D47A1]/30 dark:hover:text-[#E3F2FD];
+  }
+
+  .input-field {
+    @apply min-w-0 w-full rounded-lg border border-[#AAC4F5] bg-white px-3.5 py-2.5 text-sm text-[#0B1F3A] placeholder:text-slate-400 focus:border-[#2196F3] focus:outline-none focus:ring-2 focus:ring-[#90CAF9]/50 dark:border-[#0D47A1]/70 dark:bg-[#071426] dark:text-[#E3F2FD] dark:placeholder:text-[#AAC4F5]/50;
+  }
+
+  .label-text {
+    @apply mb-1.5 block font-mono text-[11px] font-semibold uppercase tracking-wider text-[#0D47A1]/80 dark:text-[#90CAF9];
+  }
+
+  .metric-num {
+    @apply font-display tabular-nums tracking-tight;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #E3F2FD;
+}
+.dark ::-webkit-scrollbar-track {
+  background: #071426;
+}
+::-webkit-scrollbar-thumb {
+  @apply rounded-full bg-[#AAC4F5] hover:bg-[#2196F3] dark:bg-[#0D47A1];
+}

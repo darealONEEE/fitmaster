@@ -1,0 +1,528 @@
+import { Router, Response, NextFunction } from 'express';
+import { SplitType, WorkoutDayStatus } from '@prisma/client';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+import { authenticate, AuthenticatedRequest } from '../middleware/auth';
+import { AppError } from '../middleware/errorHandler';
+import { generatePersonalizedWorkoutPlan, getExerciseAlternatives } from '../services/workoutEngine';
+import { computeResumeState, computeSmartInsights } from '../services/smartCoach';
+
+const router = Router();
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+function formatCycleDayName(dayNumber: number): string {
+  const weekday = WEEKDAYS[(dayNumber - 1) % 7];
+  const weekNum = Math.floor((dayNumber - 1) / 7) + 1;
+  return weekNum > 1 ? `Wk ${weekNum} · ${weekday}` : weekday;
+}
+
+const generateSchema = z.object({
+  preferredSplit: z
+    .enum(['FULL_BODY', 'PPL', 'UPPER_LOWER', 'BRO_SPLIT', 'STRENGTH', 'BEGINNER_FULL_BODY'])
+    .optional(),
+  daysPerWeek: z.number().int().min(2).max(7).optional(),
+});
+
+const updateExerciseSchema = z.object({
+  exerciseId: z.string().min(1).optional(),
+  sets: z.number().int().min(1).max(12).optional(),
+  reps: z.string().min(1).max(30).optional(),
+  restSeconds: z.number().int().min(15).max(420).optional(),
+  targetRpe: z.string().max(30).optional().nullable(),
+  notes: z.string().max(300).optional().nullable(),
+});
+
+const addExerciseSchema = z.object({
+  exerciseId: z.string().min(1),
+  sets: z.number().int().min(1).max(12).default(3),
+  reps: z.string().min(1).max(30).default('8-12'),
+  restSeconds: z.number().int().min(15).max(420).default(90),
+  targetRpe: z.string().max(30).optional(),
+  notes: z.string().max(300).optional(),
+});
+
+const resumeCursorSchema = z.object({
+  dayNumber: z.number().int().min(1).max(30),
+});
+
+const planInclude = {
+  days: {
+    orderBy: { dayNumber: 'asc' as const },
+    include: {
+      exercises: {
+        orderBy: { orderIndex: 'asc' as const },
+        include: { exercise: true },
+      },
+    },
+  },
+};
+
+router.use(authenticate);
+
+// List all user's workout plans
+router.get('/plans', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const plans = await prisma.workoutPlan.findMany({
+      where: { userId: req.user!.userId },
+      orderBy: [{ isActive: 'desc' }, { createdAt: 'desc' }],
+      include: planInclude,
+    });
+    res.json({ plans });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Get currently active workout plan + resume state + Phase 5 smart insights
+router.get('/active', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.userId;
+    const [user, plan, workoutLogs, allExercises] = await Promise.all([
+      prisma.user.findUnique({ where: { id: userId }, include: { profile: true } }),
+      prisma.workoutPlan.findFirst({
+        where: { userId, isActive: true },
+        orderBy: { createdAt: 'desc' },
+        include: planInclude,
+      }),
+      prisma.workoutLog.findMany({
+        where: { userId },
+        orderBy: { completedAt: 'desc' },
+        take: 40,
+        include: { exerciseLogs: true },
+      }),
+      prisma.exercise.findMany(),
+    ]);
+
+    const resumeState = computeResumeState(
+      plan,
+      workoutLogs,
+      user?.lastViewedDayNumber ?? 1,
+      user?.lastActiveAt ?? new Date()
+    );
+    const insights = computeSmartInsights(
+      plan,
+      workoutLogs,
+      allExercises,
+      user?.profile?.experienceLevel ?? 'INTERMEDIATE'
+    );
+
+    res.json({ plan, resumeState, insights });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Phase 5 Smart Insights endpoint (progressive overload + muscle recovery/volume map)
+router.get('/smart-insights', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.userId;
+    const [profile, plan, workoutLogs, allExercises] = await Promise.all([
+      prisma.fitnessProfile.findUnique({ where: { userId } }),
+      prisma.workoutPlan.findFirst({
+        where: { userId, isActive: true },
+        orderBy: { createdAt: 'desc' },
+        include: planInclude,
+      }),
+      prisma.workoutLog.findMany({
+        where: { userId },
+        orderBy: { completedAt: 'desc' },
+        take: 40,
+        include: { exerciseLogs: true },
+      }),
+      prisma.exercise.findMany(),
+    ]);
+
+    const insights = computeSmartInsights(
+      plan,
+      workoutLogs,
+      allExercises,
+      profile?.experienceLevel ?? 'INTERMEDIATE'
+    );
+    res.json({ insights });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Update Resume Where You Stopped day cursor
+router.post('/resume-cursor', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const { dayNumber } = resumeCursorSchema.parse(req.body);
+    await prisma.user.update({
+      where: { id: req.user!.userId },
+      data: { lastViewedDayNumber: dayNumber, lastActiveAt: new Date() },
+    });
+    res.json({ ok: true, dayNumber });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Generate a new personalized workout plan (supports updating daysPerWeek directly)
+router.post('/generate', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const body = generateSchema.parse(req.body ?? {});
+    const userId = req.user!.userId;
+
+    if (body.daysPerWeek) {
+      await prisma.fitnessProfile.updateMany({
+        where: { userId },
+        data: { gymDaysPerWeek: body.daysPerWeek },
+      });
+    }
+
+    const plan = await generatePersonalizedWorkoutPlan(
+      userId,
+      body.preferredSplit as SplitType | undefined
+    );
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        role: true,
+        themePreference: true,
+        createdAt: true,
+        profile: true,
+      },
+    });
+    res.status(201).json({ plan, user });
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('assessment')) {
+      next(new AppError(err.message, 400));
+      return;
+    }
+    next(err);
+  }
+});
+
+// Apply 1-week Deload (-35% sets, RPE 6.5)
+router.post('/deload', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.userId;
+    const plan = await prisma.workoutPlan.findFirst({
+      where: { userId, isActive: true },
+      orderBy: { createdAt: 'desc' },
+      include: planInclude,
+    });
+    if (!plan) throw new AppError('No active workout plan found.', 404);
+    if (plan.name.includes('Deload')) {
+      res.json({ plan, message: 'Deload Week is already active on this plan.' });
+      return;
+    }
+
+    const updates = [];
+    for (const day of plan.days) {
+      if (day.isRestDay || day.status === WorkoutDayStatus.SKIPPED) continue;
+      for (const item of day.exercises) {
+        updates.push(
+          prisma.workoutDayExercise.update({
+            where: { id: item.id },
+            data: {
+              sets: Math.max(2, Math.round(item.sets * 0.65)),
+              targetRpe: 'RPE 6.5 (Deload)',
+            },
+          })
+        );
+      }
+    }
+
+    await prisma.$transaction([
+      ...updates,
+      prisma.workoutPlan.update({
+        where: { id: plan.id },
+        data: { name: `${plan.name} — Deload Week` },
+      }),
+    ]);
+
+    const updated = await prisma.workoutPlan.findUnique({ where: { id: plan.id }, include: planInclude });
+    res.json({
+      plan: updated,
+      message: 'Applied 1-week Deload (-35% sets, RPE 6.5) to shed fatigue while keeping form sharp.',
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Skip a gym day and stretch the remaining plan forward by +1 day
+router.post('/days/:dayId/skip', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const dayId = String(req.params.dayId);
+    const targetDay = await prisma.workoutDay.findUnique({
+      where: { id: dayId },
+      include: { plan: { include: { days: { orderBy: { dayNumber: 'asc' } } } } },
+    });
+
+    if (!targetDay || targetDay.plan.userId !== req.user!.userId) {
+      throw new AppError('Workout day not found.', 404);
+    }
+    if (targetDay.status === WorkoutDayStatus.SKIPPED) {
+      throw new AppError('This day is already marked skipped.', 400);
+    }
+    if (targetDay.status === WorkoutDayStatus.COMPLETED) {
+      throw new AppError('Completed workouts cannot be skipped.', 400);
+    }
+    if (targetDay.isRestDay) {
+      throw new AppError('Rest days do not need to be skipped.', 400);
+    }
+    if (targetDay.plan.skippedDaysCount >= 7) {
+      throw new AppError('Maximum 7 skipped days reached for this cycle.', 400);
+    }
+
+    const plan = targetDay.plan;
+    const daysToShift = plan.days
+      .filter((d) => d.dayNumber >= targetDay.dayNumber)
+      .sort((a, b) => b.dayNumber - a.dayNumber); // Descending so unique(planId, dayNumber) never collides
+
+    await prisma.$transaction(async (tx) => {
+      for (const d of daysToShift) {
+        const nextNum = d.dayNumber + 1;
+        await tx.workoutDay.update({
+          where: { id: d.id },
+          data: {
+            dayNumber: nextNum,
+            dayName: formatCycleDayName(nextNum),
+            originalDayName: d.originalDayName || (!d.isRestDay ? d.dayName : null),
+            isExtendedDay: nextNum > 7,
+          },
+        });
+      }
+
+      await tx.workoutDay.create({
+        data: {
+          planId: plan.id,
+          dayNumber: targetDay.dayNumber,
+          dayName: formatCycleDayName(targetDay.dayNumber),
+          title: `Skipped — ${targetDay.title.split('—')[0].trim()} Shifted`,
+          isRestDay: true,
+          status: WorkoutDayStatus.SKIPPED,
+          originalDayName: targetDay.dayName,
+          isExtendedDay: targetDay.dayNumber > 7,
+          focusMuscles: [],
+          warmupNotes: 'Missed gym day logged. No workout lost — your session shifted to the next day.',
+          cooldownNotes: 'Light walk or gentle stretching; resume on your shifted day.',
+          recoveryNotes: `Plan stretched by +1 day. "${targetDay.title}" moved to ${formatCycleDayName(targetDay.dayNumber + 1)} while preserving rest-day spacing.`,
+          estimatedMinutes: 0,
+        },
+      });
+
+      await tx.workoutPlan.update({
+        where: { id: plan.id },
+        data: {
+          skippedDaysCount: plan.skippedDaysCount + 1,
+          cycleLengthDays: plan.days.length + 1,
+        },
+      });
+    });
+
+    const updatedPlan = await prisma.workoutPlan.findUnique({ where: { id: plan.id }, include: planInclude });
+    res.json({
+      plan: updatedPlan,
+      shiftedToDayNumber: targetDay.dayNumber + 1,
+      message: `Skipped ${targetDay.dayName}. Plan stretched to ${(updatedPlan?.days.length ?? 8)} days — "${targetDay.title}" moved to ${formatCycleDayName(targetDay.dayNumber + 1)}.`,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Undo a skipped day and pull the stretched schedule back by 1 day
+router.post('/days/:dayId/unskip', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const dayId = String(req.params.dayId);
+    const skippedDay = await prisma.workoutDay.findUnique({
+      where: { id: dayId },
+      include: { plan: { include: { days: { orderBy: { dayNumber: 'asc' } } } } },
+    });
+
+    if (!skippedDay || skippedDay.plan.userId !== req.user!.userId) {
+      throw new AppError('Workout day not found.', 404);
+    }
+    if (skippedDay.status !== WorkoutDayStatus.SKIPPED) {
+      throw new AppError('Only skipped days can be restored.', 400);
+    }
+
+    const plan = skippedDay.plan;
+    const daysAfter = plan.days
+      .filter((d) => d.dayNumber > skippedDay.dayNumber)
+      .sort((a, b) => a.dayNumber - b.dayNumber); // Ascending after deleting skippedDay
+
+    await prisma.$transaction(async (tx) => {
+      await tx.workoutDay.delete({ where: { id: skippedDay.id } });
+
+      for (const d of daysAfter) {
+        const nextNum = d.dayNumber - 1;
+        const nextName = formatCycleDayName(nextNum);
+        await tx.workoutDay.update({
+          where: { id: d.id },
+          data: {
+            dayNumber: nextNum,
+            dayName: nextName,
+            isExtendedDay: nextNum > 7,
+            originalDayName: d.originalDayName === nextName ? null : d.originalDayName,
+          },
+        });
+      }
+
+      await tx.workoutPlan.update({
+        where: { id: plan.id },
+        data: {
+          skippedDaysCount: Math.max(0, plan.skippedDaysCount - 1),
+          cycleLengthDays: Math.max(7, plan.days.length - 1),
+        },
+      });
+    });
+
+    const updatedPlan = await prisma.workoutPlan.findUnique({ where: { id: plan.id }, include: planInclude });
+    res.json({
+      plan: updatedPlan,
+      message: `Restored schedule — cycle length is now ${updatedPlan?.days.length ?? 7} days.`,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Activate a saved plan
+router.patch('/plans/:planId/activate', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const planId = String(req.params.planId);
+    const plan = await prisma.workoutPlan.findFirst({
+      where: { id: planId, userId: req.user!.userId },
+    });
+    if (!plan) throw new AppError('Workout plan not found.', 404);
+
+    await prisma.$transaction([
+      prisma.workoutPlan.updateMany({
+        where: { userId: req.user!.userId, isActive: true },
+        data: { isActive: false },
+      }),
+      prisma.workoutPlan.update({
+        where: { id: plan.id },
+        data: { isActive: true },
+      }),
+    ]);
+
+    const updated = await prisma.workoutPlan.findUnique({ where: { id: plan.id }, include: planInclude });
+    res.json({ plan: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Get smart alternative exercises for swapping
+router.get('/alternatives/:exerciseId', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const exerciseId = String(req.params.exerciseId);
+    const alternatives = await getExerciseAlternatives(exerciseId, req.user!.userId);
+    res.json({ alternatives });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Edit or swap an exercise inside a workout day
+router.patch('/day-exercises/:itemId', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const data = updateExerciseSchema.parse(req.body);
+    const itemId = String(req.params.itemId);
+    const existing = await prisma.workoutDayExercise.findUnique({
+      where: { id: itemId },
+      include: { workoutDay: { include: { plan: true } } },
+    });
+
+    if (!existing || existing.workoutDay.plan.userId !== req.user!.userId) {
+      throw new AppError('Workout exercise item not found.', 404);
+    }
+
+    if (data.exerciseId) {
+      const targetEx = await prisma.exercise.findUnique({ where: { id: data.exerciseId } });
+      if (!targetEx) throw new AppError('Replacement exercise not found.', 404);
+    }
+
+    const updated = await prisma.workoutDayExercise.update({
+      where: { id: existing.id },
+      data: {
+        ...(data.exerciseId !== undefined ? { exerciseId: data.exerciseId } : {}),
+        ...(data.sets !== undefined ? { sets: data.sets } : {}),
+        ...(data.reps !== undefined ? { reps: data.reps } : {}),
+        ...(data.restSeconds !== undefined ? { restSeconds: data.restSeconds } : {}),
+        ...(data.targetRpe !== undefined ? { targetRpe: data.targetRpe } : {}),
+        ...(data.notes !== undefined ? { notes: data.notes } : {}),
+      },
+      include: { exercise: true },
+    });
+
+    res.json({ item: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Add a new exercise to a workout day
+router.post('/days/:dayId/exercises', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const data = addExerciseSchema.parse(req.body);
+    const dayId = String(req.params.dayId);
+    const day = await prisma.workoutDay.findUnique({
+      where: { id: dayId },
+      include: { plan: true, exercises: true },
+    });
+
+    if (!day || day.plan.userId !== req.user!.userId) {
+      throw new AppError('Workout day not found.', 404);
+    }
+
+    const ex = await prisma.exercise.findUnique({ where: { id: data.exerciseId } });
+    if (!ex) throw new AppError('Exercise not found.', 404);
+
+    const item = await prisma.workoutDayExercise.create({
+      data: {
+        workoutDayId: day.id,
+        exerciseId: ex.id,
+        orderIndex: day.exercises.length,
+        sets: data.sets,
+        reps: data.reps,
+        restSeconds: data.restSeconds,
+        targetRpe: data.targetRpe ?? 'RPE 8',
+        notes: data.notes ?? ex.cues[0] ?? null,
+      },
+      include: { exercise: true },
+    });
+
+    if (day.isRestDay) {
+      await prisma.workoutDay.update({
+        where: { id: day.id },
+        data: { isRestDay: false, status: WorkoutDayStatus.SCHEDULED, title: 'Custom Training Session' },
+      });
+    }
+
+    res.status(201).json({ item });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Remove an exercise from a workout day
+router.delete('/day-exercises/:itemId', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const itemId = String(req.params.itemId);
+    const existing = await prisma.workoutDayExercise.findUnique({
+      where: { id: itemId },
+      include: { workoutDay: { include: { plan: true } } },
+    });
+
+    if (!existing || existing.workoutDay.plan.userId !== req.user!.userId) {
+      throw new AppError('Workout exercise item not found.', 404);
+    }
+
+    await prisma.workoutDayExercise.delete({ where: { id: existing.id } });
+    res.json({ message: 'Exercise removed from workout day.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

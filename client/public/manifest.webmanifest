@@ -1,0 +1,38 @@
+{
+  "name": "FitMaster — Gym & Fitness Coaching",
+  "short_name": "FitMaster",
+  "description": "Personalized gym workouts, skip-to-stretch schedules, plate calculator, nutrition guidance, and offline strength tracking.",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#F4F9FE",
+  "theme_color": "#0D47A1",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Workout Plan",
+      "short_name": "Workouts",
+      "url": "/workouts",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Progress & PRs",
+      "short_name": "Progress",
+      "url": "/progress",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

@@ -1,0 +1,358 @@
+import React, { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  Droplets,
+  Flame,
+  Plus,
+  Search,
+  Utensils,
+  Zap,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { apiRequest } from '../lib/api';
+import { formatGoalLabel, NutritionTargets } from '../types';
+
+interface FoodItem {
+  name: string;
+  serving: string;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  category?: string;
+  budgetTier?: string;
+}
+
+interface NutritionResponse {
+  disclaimer: string;
+  profileSummary: {
+    primaryGoal: string;
+    currentWeightKg: number;
+    targetWeightKg: number | null;
+    dietaryPreferences: string[];
+  };
+  targets: NutritionTargets;
+  mealSuggestions: {
+    meal: string;
+    title: string;
+    description: string;
+    approxMacros: { calories: number; proteinG: number };
+  }[];
+  bulkingFoods: FoodItem[];
+  cuttingFoods: FoodItem[];
+  preWorkoutTips: string[];
+  postWorkoutTips: string[];
+  hydrationReminders: string[];
+}
+
+export default function NutritionPage() {
+  const { user } = useAuth();
+  const [data, setData] = useState<NutritionResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [foodTab, setFoodTab] = useState<'bulking' | 'cutting'>('bulking');
+  const waterStorageKey = `fitmaster_water_${user?.id ?? 'guest'}_${new Date().toISOString().slice(0, 10)}`;
+  const [waterGlasses, setWaterGlasses] = useState<number>(() => {
+    const saved = localStorage.getItem(waterStorageKey);
+    return saved ? Number(saved) : 3;
+  });
+
+  // Food search (USDA + local fallback)
+  const [query, setQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<FoodItem[]>([]);
+  const [searchSource, setSearchSource] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    apiRequest<NutritionResponse>('/nutrition/plan')
+      .then((res) => {
+        setData(res);
+        setFoodTab(res.targets.phase === 'cutting' ? 'cutting' : 'bulking');
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  const addWaterGlass = () => {
+    const next = Math.min(20, waterGlasses + 1);
+    setWaterGlasses(next);
+    localStorage.setItem(waterStorageKey, String(next));
+  };
+
+  const handleFoodSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!query.trim()) return;
+    setSearching(true);
+    try {
+      const res = await apiRequest<{ source: string; results: FoodItem[] }>(
+        `/nutrition/foods/search?q=${encodeURIComponent(query.trim())}`
+      );
+      setSearchResults(res.results);
+      setSearchSource(res.source);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  if (loading) {
+    return <div className="h-64 animate-pulse rounded-2xl bg-slate-200 dark:bg-slate-800/60" />;
+  }
+
+  if (!data) return null;
+
+  const { targets } = data;
+  const targetGlasses = Math.round(targets.hydrationLiters * 4);
+  const hydrationPct = Math.min(100, Math.round((waterGlasses / Math.max(1, targetGlasses)) * 100));
+  const displayedFoods = foodTab === 'bulking' ? data.bulkingFoods : data.cuttingFoods;
+
+  return (
+    <div className="space-y-6">
+      {/* Educational Disclaimer */}
+      <div className="flex items-start gap-3 rounded-xl border border-[#AAC4F5] bg-[#E3F2FD]/75 p-4 text-xs text-[#0D47A1] dark:border-[#0D47A1] dark:bg-[#0D47A1]/25 dark:text-[#E3F2FD]">
+        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#2196F3] dark:text-[#90CAF9]" />
+        <p>{data.disclaimer}</p>
+      </div>
+
+      {/* Targets Overview */}
+      <div className="card p-6">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <span className="text-xs font-bold uppercase tracking-wider text-[#2196F3] dark:text-[#90CAF9]">
+              Goal: {formatGoalLabel(data.profileSummary.primaryGoal)}
+            </span>
+            <h1 className="mt-1 font-display text-2xl font-bold sm:text-3xl">
+              Nutrition &amp; Fueling Guide
+            </h1>
+          </div>
+          <span className="rounded-xl bg-[#E3F2FD] dark:bg-[#2196F3]/20 px-3.5 py-2 text-xs font-bold capitalize text-[#0D47A1] dark:text-[#90CAF9]">
+            Phase: {targets.phase} ({targets.calorieDelta >= 0 ? `+${targets.calorieDelta}` : targets.calorieDelta} kcal vs TDEE)
+          </span>
+        </div>
+
+        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-2xl border border-[#2196F3]/40 bg-[#E3F2FD]/80 dark:bg-[#2196F3]/15 p-5">
+            <div className="flex items-center justify-between text-[#0D47A1] dark:text-[#90CAF9]">
+              <span className="text-xs font-bold uppercase">Daily Target</span>
+              <Flame className="h-4 w-4" />
+            </div>
+            <p className="mt-2 font-display text-3xl font-bold">{targets.dailyCalories.toLocaleString()}</p>
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+              kcal/day • BMR {targets.bmr} • TDEE {targets.tdee}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-[#AAC4F5]/70 bg-white p-5 dark:border-[#0D47A1]/50 dark:bg-[#0B1B36]">
+            <span className="text-xs font-bold uppercase text-[#0D47A1] dark:text-[#90CAF9]">Protein</span>
+            <p className="mt-2 font-display text-3xl font-bold">{targets.proteinG}g</p>
+            <p className="mt-1 text-xs text-slate-500">{targets.macroPercentages.protein}% of daily intake</p>
+          </div>
+
+          <div className="rounded-2xl border border-[#AAC4F5]/70 bg-white p-5 dark:border-[#0D47A1]/50 dark:bg-[#0B1B36]">
+            <span className="text-xs font-bold uppercase text-[#2196F3] dark:text-[#90CAF9]">Carbohydrates</span>
+            <p className="mt-2 font-display text-3xl font-bold">{targets.carbsG}g</p>
+            <p className="mt-1 text-xs text-slate-500">{targets.macroPercentages.carbs}% of daily intake</p>
+          </div>
+
+          <div className="rounded-2xl border border-[#AAC4F5]/70 bg-white p-5 dark:border-[#0D47A1]/50 dark:bg-[#0B1B36]">
+            <span className="text-xs font-bold uppercase text-[#0D47A1]/75 dark:text-[#AAC4F5]">Healthy Fats</span>
+            <p className="mt-2 font-display text-3xl font-bold">{targets.fatG}g</p>
+            <p className="mt-1 text-xs text-slate-500">{targets.macroPercentages.fat}% of daily intake</p>
+          </div>
+        </div>
+
+        {/* Visual Macro Split Bar */}
+        <div className="mt-5">
+          <div className="flex h-3 w-full overflow-hidden rounded-full bg-[#E3F2FD] dark:bg-[#071426]">
+            <div className="bg-[#0D47A1]" style={{ width: `${targets.macroPercentages.protein}%` }} />
+            <div className="bg-[#2196F3]" style={{ width: `${targets.macroPercentages.carbs}%` }} />
+            <div className="bg-[#90CAF9]" style={{ width: `${targets.macroPercentages.fat}%` }} />
+          </div>
+        </div>
+      </div>
+
+      {/* Meal Ideas + Hydration Tracker */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="card p-6 lg:col-span-7">
+          <div className="flex items-center gap-2">
+            <Utensils className="h-5 w-5 text-[#2196F3] dark:text-[#90CAF9]" />
+            <h2 className="font-display text-xl font-bold">Practical Daily Meal Suggestions</h2>
+          </div>
+          <p className="mt-1 text-xs text-slate-500">
+            Tailored to your preferences ({data.profileSummary.dietaryPreferences.map((d) => d.replace(/_/g, ' ')).join(', ')})
+          </p>
+
+          <div className="mt-4 space-y-3">
+            {data.mealSuggestions.map((m) => (
+              <div
+                key={m.meal}
+                className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-[#0D47A1]/50 dark:bg-[#060E1F]/65"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#2196F3] dark:text-[#90CAF9]">{m.meal}</span>
+                  <span className="text-xs font-semibold text-slate-500">
+                    ~{m.approxMacros.calories} kcal • ~{m.approxMacros.proteinG}g protein
+                  </span>
+                </div>
+                <h3 className="mt-1 font-display text-base font-bold">{m.title}</h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  {m.description}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Hydration & Pre/Post Tips */}
+        <div className="space-y-6 lg:col-span-5">
+          <div className="card p-6">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Droplets className="h-5 w-5 text-[#2196F3]" />
+                <h2 className="font-display text-lg font-bold">Hydration Tracker</h2>
+              </div>
+              <span className="text-xs font-bold text-[#2196F3] dark:text-[#90CAF9]">
+                {(waterGlasses * 0.25).toFixed(2)} / {targets.hydrationLiters} L
+              </span>
+            </div>
+
+            <div className="mt-4 h-3 w-full overflow-hidden rounded-full bg-[#E3F2FD] dark:bg-[#071426]">
+              <div
+                className="h-full rounded-full bg-[#2196F3] transition-all duration-300"
+                style={{ width: `${hydrationPct}%` }}
+              />
+            </div>
+
+            <div className="mt-4 flex items-center justify-between">
+              <p className="text-xs text-slate-500">{waterGlasses} of {targetGlasses} glasses (250 ml)</p>
+              <button onClick={addWaterGlass} className="btn-secondary py-1.5 text-xs">
+                <Plus className="h-3.5 w-3.5 text-[#2196F3]" /> +1 Glass (250ml)
+              </button>
+            </div>
+
+            <ul className="mt-4 list-disc space-y-1.5 pl-4 text-xs text-slate-600 dark:text-slate-400">
+              {data.hydrationReminders.map((tip, i) => (
+                <li key={i}>{tip}</li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="card p-6">
+            <div className="flex items-center gap-2">
+              <Zap className="h-5 w-5 text-[#2196F3]" />
+              <h2 className="font-display text-lg font-bold">Pre &amp; Post-Workout Fueling</h2>
+            </div>
+            <div className="mt-4 space-y-4 text-xs">
+              <div>
+                <p className="font-bold uppercase tracking-wider text-[#0D47A1] dark:text-[#90CAF9]">Before Training</p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-600 dark:text-slate-300">
+                  {data.preWorkoutTips.map((t, i) => <li key={i}>{t}</li>)}
+                </ul>
+              </div>
+              <div>
+                <p className="font-bold uppercase tracking-wider text-[#2196F3] dark:text-[#AAC4F5]">After Training</p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-600 dark:text-slate-300">
+                  {data.postWorkoutTips.map((t, i) => <li key={i}>{t}</li>)}
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Affordable Foods for Bulking & Cutting */}
+      <div className="card p-6">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="font-display text-xl font-bold">Affordable Everyday Foods</h2>
+            <p className="text-xs text-slate-500">Practical, grocery-friendly staples tailored to your dietary preferences.</p>
+          </div>
+          <div className="inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+            <button
+              onClick={() => setFoodTab('bulking')}
+              className={`rounded-lg px-4 py-1.5 text-xs font-bold transition-all ${
+                foodTab === 'bulking'
+                  ? 'bg-[#2196F3] text-white'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Bulking Staples
+            </button>
+            <button
+              onClick={() => setFoodTab('cutting')}
+              className={`rounded-lg px-4 py-1.5 text-xs font-bold transition-all ${
+                foodTab === 'cutting'
+                  ? 'bg-[#2196F3] text-white'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Cutting Staples
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {displayedFoods.map((food) => (
+            <div key={food.name} className="rounded-xl border border-slate-200/80 p-4 dark:border-[#0D47A1]/50">
+              <p className="font-display text-sm font-bold">{food.name}</p>
+              <p className="text-[11px] text-slate-500">{food.serving}</p>
+              <div className="mt-3 flex items-center justify-between text-xs">
+                <span className="font-bold text-[#2196F3] dark:text-[#90CAF9]">{food.calories} kcal</span>
+                <span className="text-slate-500">
+                  P {food.proteinG}g • C {food.carbsG}g • F {food.fatG}g
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Live Food Nutrition Lookup (USDA FoodData Central via Backend) */}
+      <div className="card p-6">
+        <h2 className="font-display text-lg font-bold">Quick Food Nutrition Lookup</h2>
+        <p className="text-xs text-slate-500">
+          Powered by live USDA FoodData Central lookup with automatic offline fallback.
+        </p>
+
+        <form onSubmit={handleFoodSearch} className="mt-4 flex gap-2">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search any food (e.g., chicken breast, oats, salmon, banana)..."
+              className="input-field pl-10"
+            />
+          </div>
+          <button type="submit" disabled={searching} className="btn-primary">
+            {searching ? 'Searching...' : 'Search'}
+          </button>
+        </form>
+
+        {searchResults.length > 0 && (
+          <div className="mt-4 space-y-2">
+            {searchSource && (
+              <p className="text-[11px] text-slate-400">
+                Source: {searchSource.includes('usda') ? 'USDA FoodData Central API' : 'Local Affordable Food Database'}
+              </p>
+            )}
+            <div className="grid gap-2 sm:grid-cols-2">
+              {searchResults.map((item, idx) => (
+                <div key={idx} className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs dark:border-[#0D47A1]/50">
+                  <div className="min-w-0 pr-2">
+                    <p className="truncate font-semibold">{item.name}</p>
+                    <p className="text-[11px] text-slate-500">{item.serving}</p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="font-bold text-[#2196F3] dark:text-[#90CAF9]">{item.calories} kcal</p>
+                    <p className="text-[11px] text-slate-500">
+                      P {item.proteinG}g • C {item.carbsG}g • F {item.fatG}g
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: fitmaster-api
+    runtime: node
+    rootDir: server
+    region: singapore
+    plan: free
+    buildCommand: npm install && npm run db:generate && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SUPABASE_URL
+        value: https://phgmrbddflumucsztphm.supabase.co
+      - key: SUPABASE_STORAGE_BUCKET
+        value: progress-photos
+      - key: WGER_API_BASE_URL
+        value: https://wger.de/api/v2
+      - key: USDA_API_BASE_URL
+        value: https://api.nal.usda.gov/fdc/v1
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: CLIENT_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: USDA_API_KEY
+        value: DEMO_KEY
