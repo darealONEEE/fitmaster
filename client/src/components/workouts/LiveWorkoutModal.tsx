@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Disc,
+  Eye,
   Pause,
   Play,
   Plus,
@@ -16,8 +17,9 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { ExerciseOverloadSuggestion } from '../../lib/smartCoach';
-import { WorkoutDay, WorkoutPlan } from '../../types';
+import { Exercise, WorkoutDay, WorkoutPlan } from '../../types';
 import PlateWarmupModal from '../tools/PlateWarmupModal';
+import ExerciseExecutionViewer from '../exercises/ExerciseExecutionViewer';
 
 interface Props {
   plan: WorkoutPlan;
@@ -36,6 +38,7 @@ interface LiveSet {
 interface LiveExerciseState {
   exerciseId: string;
   exerciseName: string;
+  exercise: Exercise;
   targetReps: string;
   restSeconds: number;
   equipment: string[];
@@ -83,6 +86,7 @@ export default function LiveWorkoutModal({ plan, day, suggestions, onClose, onCo
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [plateCalcTarget, setPlateCalcTarget] = useState<{ name: string; weight: number } | null>(null);
+  const [openVisualIdx, setOpenVisualIdx] = useState<number | null>(null);
 
   const [items, setItems] = useState<LiveExerciseState[]>(() =>
     day.exercises.map((item) => {
@@ -100,6 +104,7 @@ export default function LiveWorkoutModal({ plan, day, suggestions, onClose, onCo
       return {
         exerciseId: item.exerciseId,
         exerciseName: item.exercise.name,
+        exercise: item.exercise,
         targetReps: item.reps,
         restSeconds: item.restSeconds,
         equipment: item.exercise.equipment,
@@ -315,18 +320,42 @@ export default function LiveWorkoutModal({ plan, day, suggestions, onClose, onCo
                     </p>
                   </div>
 
-                  {ex.equipment.includes('barbell') && (
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() =>
-                        setPlateCalcTarget({ name: ex.exerciseName, weight: Math.max(20, firstWeight) })
-                      }
-                      className="btn-secondary py-1.5 text-xs"
+                      onClick={() => setOpenVisualIdx((curr) => (curr === exIdx ? null : exIdx))}
+                      className={`btn-secondary py-1.5 text-xs ${
+                        openVisualIdx === exIdx ? 'border-[#2196F3] bg-[#E3F2FD]' : ''
+                      }`}
                     >
-                      <Disc className="h-3.5 w-3.5 text-[#2196F3]" /> Plates &amp; Warm-Up
+                      <Eye className="h-3.5 w-3.5 text-[#2196F3]" />
+                      {openVisualIdx === exIdx ? 'Hide Form' : 'Form Visual'}
                     </button>
-                  )}
+                    {ex.equipment.includes('barbell') && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPlateCalcTarget({ name: ex.exerciseName, weight: Math.max(20, firstWeight) })
+                        }
+                        className="btn-secondary py-1.5 text-xs"
+                      >
+                        <Disc className="h-3.5 w-3.5 text-[#2196F3]" /> Plates &amp; Warm-Up
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {/* Collapsible Offline Form Execution Visual inside Live Mode */}
+                {openVisualIdx === exIdx && (
+                  <div className="mt-3 space-y-2">
+                    <ExerciseExecutionViewer exercise={ex.exercise} compact />
+                    {ex.exercise.cues.length > 0 && (
+                      <p className="rounded-lg bg-[#E3F2FD]/65 px-3 py-2 text-xs text-[#0D47A1] dark:bg-[#0D47A1]/25 dark:text-[#E3F2FD]">
+                        <strong>Key Cue:</strong> {ex.exercise.cues.join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {/* Last-Time & Smart Overload Hint */}
                 {sug && (

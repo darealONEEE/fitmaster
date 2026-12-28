@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fitmaster-offline-v2';
+const CACHE_NAME = 'fitmaster-offline-v3';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -9,6 +9,16 @@ const APP_SHELL = [
   '/icons/icon-512.png',
   '/brand/fitmaster-wordmark.png',
   '/brand/fitmaster-icon.png',
+  '/demos/bench-press.jpg',
+  '/demos/vertical-pull.jpg',
+  '/demos/horizontal-row.png',
+  '/demos/squat.jpg',
+  '/demos/lunge.jpg',
+  '/demos/deadlift-hinge.jpg',
+  '/demos/overhead-press.jpg',
+  '/demos/lateral-raise.jpg',
+  '/demos/leg-extension.jpg',
+  '/demos/core-plank.jpg',
 ];
 
 self.addEventListener('install', (event) => {

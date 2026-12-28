@@ -32,8 +32,9 @@ export async function apiRequest<T>(
   options: RequestInit = {}
 ): Promise<T> {
   const token = getToken();
+  const method = (options.method || 'GET').toUpperCase();
   const isAuthEndpoint = path.startsWith('/auth/login') || path.startsWith('/auth/register');
-  const isPublicCatalog = path.startsWith('/exercises');
+  const isPublicCatalog = method === 'GET' && path.startsWith('/exercises');
 
   // Use live Express + Supabase backend when VITE_API_URL is configured, online,
   // and either calling auth/catalog endpoints or authenticated with a real JWT.

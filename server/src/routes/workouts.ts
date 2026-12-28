@@ -6,6 +6,7 @@ import { authenticate, AuthenticatedRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { generatePersonalizedWorkoutPlan, getExerciseAlternatives } from '../services/workoutEngine';
 import { computeResumeState, computeSmartInsights } from '../services/smartCoach';
+import { inferMovementPattern } from '../services/freeExerciseDbService';
 
 const router = Router();
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -32,14 +33,36 @@ const updateExerciseSchema = z.object({
   notes: z.string().max(300).optional().nullable(),
 });
 
-const addExerciseSchema = z.object({
-  exerciseId: z.string().min(1),
-  sets: z.number().int().min(1).max(12).default(3),
-  reps: z.string().min(1).max(30).default('8-12'),
-  restSeconds: z.number().int().min(15).max(420).default(90),
-  targetRpe: z.string().max(30).optional(),
-  notes: z.string().max(300).optional(),
+const customExerciseInputSchema = z.object({
+  externalId: z.string().max(120).optional().nullable(),
+  name: z.string().trim().min(2).max(120),
+  description: z.string().trim().max(600).optional(),
+  primaryMuscle: z.string().trim().min(2).max(40).default('chest'),
+  secondaryMuscles: z.array(z.string()).default([]),
+  category: z.string().trim().max(40).optional(),
+  equipment: z.array(z.string()).min(1).default(['bodyweight']),
+  difficulty: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']).default('INTERMEDIATE'),
+  movementPattern: z.string().max(50).optional(),
+  isCompound: z.boolean().optional(),
+  instructions: z.array(z.string()).default([]),
+  cues: z.array(z.string()).default([]),
+  imageUrl: z.string().url().optional().nullable(),
+  videoUrl: z.string().url().optional().nullable(),
 });
+
+const addExerciseSchema = z
+  .object({
+    exerciseId: z.string().min(1).optional(),
+    customExercise: customExerciseInputSchema.optional(),
+    sets: z.number().int().min(1).max(12).default(3),
+    reps: z.string().min(1).max(30).default('8-12'),
+    restSeconds: z.number().int().min(15).max(420).default(90),
+    targetRpe: z.string().max(30).optional(),
+    notes: z.string().max(300).optional(),
+  })
+  .refine((v) => Boolean(v.exerciseId || v.customExercise), {
+    message: 'Provide an exerciseId or customExercise payload.',
+  });
 
 const resumeCursorSchema = z.object({
   dayNumber: z.number().int().min(1).max(30),
@@ -461,7 +484,7 @@ router.patch('/day-exercises/:itemId', async (req: AuthenticatedRequest, res: Re
   }
 });
 
-// Add a new exercise to a workout day
+// Add any catalog, external API, or custom exercise to a workout day
 router.post('/days/:dayId/exercises', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const data = addExerciseSchema.parse(req.body);
@@ -475,7 +498,66 @@ router.post('/days/:dayId/exercises', async (req: AuthenticatedRequest, res: Res
       throw new AppError('Workout day not found.', 404);
     }
 
-    const ex = await prisma.exercise.findUnique({ where: { id: data.exerciseId } });
+    let ex = data.exerciseId
+      ? await prisma.exercise.findUnique({ where: { id: data.exerciseId } })
+      : null;
+
+    if (!ex && data.customExercise) {
+      const c = data.customExercise;
+      const muscle = c.primaryMuscle.toLowerCase();
+      const slug = c.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '');
+      const externalId = c.externalId || `custom-${slug}`;
+      const categoryMap: Record<string, string> = {
+        chest: 'Chest',
+        back: 'Back',
+        shoulders: 'Shoulders',
+        biceps: 'Arms',
+        triceps: 'Arms',
+        glutes: 'Glutes',
+        quads: 'Legs',
+        hamstrings: 'Legs',
+        calves: 'Legs',
+        core: 'Core',
+      };
+
+      ex = await prisma.exercise.upsert({
+        where: { externalId },
+        update: {},
+        create: {
+          externalId,
+          source: 'CUSTOM',
+          name: c.name,
+          description:
+            c.description ||
+            `Custom ${muscle} movement (${c.equipment.join(', ').replace(/_/g, ' ')}).`,
+          primaryMuscle: muscle,
+          secondaryMuscles: c.secondaryMuscles.map((m) => m.toLowerCase()),
+          category: c.category || categoryMap[muscle] || 'Full Body',
+          equipment: c.equipment.map((e) => e.toLowerCase()),
+          difficulty: c.difficulty,
+          movementPattern: c.movementPattern || inferMovementPattern(c.name, muscle),
+          isCompound: c.isCompound ?? c.secondaryMuscles.length > 0,
+          contraindications: [],
+          instructions:
+            c.instructions.length > 0
+              ? c.instructions
+              : [
+                  'Set up with a braced core and stable stance before initiating the lift.',
+                  'Move smoothly through a controlled full range of motion.',
+                  'Control the lowering phase for 2 seconds and keep steady breathing.',
+                ],
+          cues: c.cues.length > 0 ? c.cues : ['Prioritize strict form and controlled tempo'],
+          imageUrl: c.imageUrl ?? null,
+          videoUrl:
+            c.videoUrl ??
+            `https://www.youtube.com/results?search_query=${encodeURIComponent(c.name + ' proper form')}`,
+        },
+      });
+    }
+
     if (!ex) throw new AppError('Exercise not found.', 404);
 
     const item = await prisma.workoutDayExercise.create({
@@ -492,10 +574,22 @@ router.post('/days/:dayId/exercises', async (req: AuthenticatedRequest, res: Res
       include: { exercise: true },
     });
 
+    const nextFocusMuscles = Array.from(new Set([...day.focusMuscles, ex.primaryMuscle]));
     if (day.isRestDay) {
       await prisma.workoutDay.update({
         where: { id: day.id },
-        data: { isRestDay: false, status: WorkoutDayStatus.SCHEDULED, title: 'Custom Training Session' },
+        data: {
+          isRestDay: false,
+          status: WorkoutDayStatus.SCHEDULED,
+          title: 'Custom Training Session',
+          focusMuscles: nextFocusMuscles,
+          estimatedMinutes: Math.max(day.estimatedMinutes, 35),
+        },
+      });
+    } else if (nextFocusMuscles.length !== day.focusMuscles.length) {
+      await prisma.workoutDay.update({
+        where: { id: day.id },
+        data: { focusMuscles: nextFocusMuscles },
       });
     }
 

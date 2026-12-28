@@ -27,6 +27,10 @@ import { apiRequest, ApiError } from '../lib/api';
 import { SmartInsightsPayload } from '../lib/smartCoach';
 import PlateWarmupModal from '../components/tools/PlateWarmupModal';
 import LiveWorkoutModal from '../components/workouts/LiveWorkoutModal';
+import AddExerciseModal from '../components/workouts/AddExerciseModal';
+import ExerciseExecutionViewer, {
+  getBundledAnatomicalImage,
+} from '../components/exercises/ExerciseExecutionViewer';
 import {
   Exercise,
   SPLIT_OPTIONS,
@@ -69,8 +73,6 @@ export default function WorkoutPlanPage() {
   const [loadingAlts, setLoadingAlts] = useState(false);
 
   const [addingToDay, setAddingToDay] = useState<WorkoutDay | null>(null);
-  const [librarySearch, setLibrarySearch] = useState('');
-  const [libraryResults, setLibraryResults] = useState<Exercise[]>([]);
 
   const [loggingDay, setLoggingDay] = useState<WorkoutDay | null>(null);
   const [logDuration, setLogDuration] = useState(60);
@@ -239,30 +241,8 @@ export default function WorkoutPlanPage() {
     showToast('Removed exercise from day.');
   };
 
-  const openAddModal = async (day: WorkoutDay) => {
+  const openAddModal = (day: WorkoutDay) => {
     setAddingToDay(day);
-    setLibrarySearch('');
-    const res = await apiRequest<{ exercises: Exercise[] }>('/exercises?limit=25');
-    setLibraryResults(res.exercises);
-  };
-
-  const searchForAdd = async (q: string) => {
-    setLibrarySearch(q);
-    const res = await apiRequest<{ exercises: Exercise[] }>(
-      `/exercises?search=${encodeURIComponent(q)}&limit=20`
-    );
-    setLibraryResults(res.exercises);
-  };
-
-  const addExerciseToDay = async (exerciseId: string) => {
-    if (!addingToDay) return;
-    await apiRequest(`/workouts/days/${addingToDay.id}/exercises`, {
-      method: 'POST',
-      body: JSON.stringify({ exerciseId, sets: 3, reps: '8-12', restSeconds: 90 }),
-    });
-    setAddingToDay(null);
-    await fetchActivePlan();
-    showToast('Added exercise to workout day.');
   };
 
   const openLogModal = (day: WorkoutDay) => {
@@ -645,9 +625,27 @@ export default function WorkoutPlanPage() {
                       className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200/90 bg-slate-50/70 p-4 dark:border-[#0D47A1]/50 dark:bg-[#060E1F]/65 sm:flex-row sm:items-center"
                     >
                       <div className="flex items-start gap-3.5">
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#E3F2FD] dark:bg-[#2196F3]/20 font-display text-sm font-bold text-[#0D47A1] dark:text-[#90CAF9]">
-                          {idx + 1}
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setDetailExercise(item.exercise)}
+                          title="View 2-Stage Form Guide"
+                          className="group relative flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#AAC4F5] bg-white transition-colors hover:border-[#2196F3] dark:border-[#0D47A1]/70"
+                        >
+                          {getBundledAnatomicalImage(item.exercise).imageSrc ? (
+                            <img
+                              src={getBundledAnatomicalImage(item.exercise).imageSrc!}
+                              alt=""
+                              className="h-full w-full object-contain p-0.5"
+                            />
+                          ) : (
+                            <span className="font-display text-sm font-bold text-[#0D47A1]">
+                              {idx + 1}
+                            </span>
+                          )}
+                          <span className="absolute left-0.5 top-0.5 rounded bg-[#0D47A1]/90 px-1 font-mono text-[9px] font-bold text-white">
+                            {idx + 1}
+                          </span>
+                        </button>
                         <div>
                           <button
                             onClick={() => setDetailExercise(item.exercise)}
@@ -746,8 +744,8 @@ export default function WorkoutPlanPage() {
 
       {/* Exercise Detail Modal */}
       {detailExercise && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#071426]/75 p-4 backdrop-blur-sm" onClick={() => setDetailExercise(null)}>
-          <div className="card max-h-[85vh] w-full max-w-xl overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-[60] !mt-0 flex items-center justify-center bg-[#071426]/75 p-4 backdrop-blur-sm" onClick={() => setDetailExercise(null)}>
+          <div className="card max-h-[88vh] w-full max-w-2xl overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start justify-between gap-4">
               <div>
                 <span className="rounded-md bg-[#E3F2FD] px-2.5 py-1 text-xs font-bold capitalize text-[#0D47A1] dark:bg-[#0D47A1]/40 dark:text-[#90CAF9]">
@@ -759,7 +757,10 @@ export default function WorkoutPlanPage() {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">{detailExercise.description}</p>
+            <div className="mt-4">
+              <ExerciseExecutionViewer exercise={detailExercise} />
+            </div>
+            <p className="mt-4 text-sm text-slate-600 dark:text-slate-300">{detailExercise.description}</p>
             <div className="mt-4">
               <p className="label-text">Execution Steps</p>
               <ol className="list-decimal space-y-2 pl-5 text-sm text-slate-700 dark:text-slate-300">
@@ -860,40 +861,17 @@ export default function WorkoutPlanPage() {
         </div>
       )}
 
-      {/* Add Exercise Modal */}
+      {/* Add Exercise Modal (Library + 800+ Online DB + Custom Workout) */}
       {addingToDay && (
-        <div className="fixed inset-0 z-[60] !mt-0 flex items-center justify-center bg-[#071426]/75 p-4 backdrop-blur-sm" onClick={() => setAddingToDay(null)}>
-          <div className="card max-h-[85vh] w-full max-w-lg overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold">Add Exercise to {addingToDay.dayName}</h3>
-              <button onClick={() => setAddingToDay(null)} className="btn-ghost p-1"><X className="h-5 w-5" /></button>
-            </div>
-            <input
-              type="text"
-              value={librarySearch}
-              onChange={(e) => searchForAdd(e.target.value)}
-              placeholder="Search exercise name or muscle..."
-              className="input-field mt-4"
-            />
-            <div className="mt-4 space-y-2">
-              {libraryResults.map((ex) => (
-                <button
-                  key={ex.id}
-                  onClick={() => addExerciseToDay(ex.id)}
-                  className="flex w-full items-center justify-between rounded-xl border border-slate-200 p-3 text-left hover:border-[#2196F3] dark:border-[#0D47A1]/50"
-                >
-                  <div>
-                    <p className="text-sm font-semibold">{ex.name}</p>
-                    <p className="text-xs capitalize text-slate-500">
-                      {ex.primaryMuscle} • {ex.equipment.join(', ')}
-                    </p>
-                  </div>
-                  <Plus className="h-4 w-4 text-[#2196F3] dark:text-[#90CAF9]" />
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
+        <AddExerciseModal
+          day={addingToDay}
+          onClose={() => setAddingToDay(null)}
+          onAdded={async (name) => {
+            setAddingToDay(null);
+            await fetchActivePlan();
+            showToast(`Added "${name}" to ${addingToDay.dayName}.`);
+          }}
+        />
       )}
 
       {/* Log Completed Workout Modal */}

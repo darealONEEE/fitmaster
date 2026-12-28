@@ -2,6 +2,11 @@ import { CURATED_EXERCISES } from '../data/exercises';
 import { LIFESTYLE_TOPICS } from '../data/lifestyleTopics';
 import { computeSmartInsights } from './smartCoach';
 import {
+  inferMovementPatternClient,
+  lookupExerciseDemoPhotos,
+  searchFreeExerciseCatalog,
+} from './freeExerciseDb';
+import {
   ActivityLevel,
   Exercise,
   ExperienceLevel,
@@ -1499,7 +1504,72 @@ export async function handleLocalApiRequest<T>(path: string, options: RequestIni
 
   if (pathname.startsWith('/workouts/days/') && pathname.endsWith('/exercises') && method === 'POST') {
     const dayId = pathname.replace('/workouts/days/', '').replace('/exercises', '');
-    const ex = store.exercises.find((e) => e.id === body.exerciseId);
+    let ex = body.exerciseId ? store.exercises.find((e) => e.id === body.exerciseId) : undefined;
+
+    if (!ex && body.customExercise) {
+      const c = body.customExercise as Partial<Exercise> & { name: string };
+      const muscle = (c.primaryMuscle || 'chest').toLowerCase();
+      const slug = c.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '');
+      const extId = c.externalId || `custom-${slug}`;
+      const existing = store.exercises.find(
+        (e) => e.externalId === extId || e.name.toLowerCase() === c.name.trim().toLowerCase()
+      );
+      if (existing) {
+        ex = existing;
+      } else {
+        const categoryMap: Record<string, string> = {
+          chest: 'Chest',
+          back: 'Back',
+          shoulders: 'Shoulders',
+          biceps: 'Arms',
+          triceps: 'Arms',
+          glutes: 'Glutes',
+          quads: 'Legs',
+          hamstrings: 'Legs',
+          calves: 'Legs',
+          core: 'Core',
+        };
+        const equip = Array.isArray(c.equipment) && c.equipment.length > 0 ? c.equipment : ['bodyweight'];
+        ex = {
+          id: uid('ex'),
+          externalId: extId,
+          source: 'CUSTOM',
+          name: c.name.trim(),
+          description:
+            c.description?.trim() ||
+            `Custom ${muscle} movement (${equip.join(', ').replace(/_/g, ' ')}).`,
+          primaryMuscle: muscle,
+          secondaryMuscles: Array.isArray(c.secondaryMuscles) ? c.secondaryMuscles : [],
+          category: c.category || categoryMap[muscle] || 'Full Body',
+          equipment: equip,
+          difficulty: c.difficulty || 'INTERMEDIATE',
+          movementPattern: c.movementPattern || inferMovementPatternClient(c.name, muscle),
+          isCompound: c.isCompound ?? (c.secondaryMuscles?.length ?? 0) > 0,
+          contraindications: [],
+          instructions:
+            Array.isArray(c.instructions) && c.instructions.length > 0
+              ? c.instructions
+              : [
+                  'Set up with a braced core and stable stance before starting the movement.',
+                  'Move smoothly through a controlled full range of motion targeting the working muscle.',
+                  'Control the lowering phase for 2 seconds and breathe steadily on every rep.',
+                ],
+          cues:
+            Array.isArray(c.cues) && c.cues.length > 0
+              ? c.cues
+              : ['Prioritize clean form and controlled tempo'],
+          imageUrl: c.imageUrl ?? null,
+          videoUrl:
+            c.videoUrl ??
+            `https://www.youtube.com/results?search_query=${encodeURIComponent(c.name + ' proper form')}`,
+        };
+        store.exercises.unshift(ex);
+      }
+    }
+
     if (!ex) throw new Error('Exercise not found.');
     for (const plan of store.plans) {
       const day = plan.days.find((d) => d.id === dayId);
@@ -1512,14 +1582,19 @@ export async function handleLocalApiRequest<T>(path: string, options: RequestIni
           sets: Number(body.sets ?? 3),
           reps: String(body.reps ?? '8-12'),
           restSeconds: Number(body.restSeconds ?? 90),
-          targetRpe: 'RPE 8',
-          notes: ex.cues[0] ?? null,
+          targetRpe: String(body.targetRpe ?? 'RPE 8'),
+          notes: body.notes ? String(body.notes) : ex.cues[0] ?? null,
           exercise: ex,
         };
         day.exercises.push(item);
+        if (!day.focusMuscles.includes(ex.primaryMuscle)) {
+          day.focusMuscles.push(ex.primaryMuscle);
+        }
         if (day.isRestDay) {
           day.isRestDay = false;
+          day.status = 'SCHEDULED';
           day.title = 'Custom Training Session';
+          day.estimatedMinutes = Math.max(day.estimatedMinutes || 0, 35);
         }
         saveStore(store);
         return { item } as T;
@@ -1527,7 +1602,86 @@ export async function handleLocalApiRequest<T>(path: string, options: RequestIni
     }
   }
 
-  // ---- EXERCISES & LIVE WGER API SYNC ----
+  // ---- EXERCISES & LIVE WGER / FREE-EXERCISE-DB API SYNC ----
+  if (pathname === '/exercises/external-catalog' && method === 'GET') {
+    const search = params.get('search') || '';
+    const muscle = params.get('muscle') || 'all';
+    const limit = Number(params.get('limit') || 30);
+    return (await searchFreeExerciseCatalog(search, muscle, limit)) as T;
+  }
+
+  if (pathname === '/exercises/demo' && method === 'GET') {
+    const name = params.get('name') || '';
+    const demo = await lookupExerciseDemoPhotos(name);
+    return { demo } as T;
+  }
+
+  if (pathname === '/exercises' && method === 'POST') {
+    const c = body as Partial<Exercise> & { name: string };
+    const name = (c.name || '').trim();
+    if (name.length < 2) throw new Error('Exercise name must be at least 2 characters.');
+    const muscle = (c.primaryMuscle || 'chest').toLowerCase();
+    const slug = name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '');
+    const extId = c.externalId || `custom-${slug}`;
+    const existing = store.exercises.find(
+      (e) => e.externalId === extId || e.name.toLowerCase() === name.toLowerCase()
+    );
+    if (existing) return { exercise: existing } as T;
+
+    const categoryMap: Record<string, string> = {
+      chest: 'Chest',
+      back: 'Back',
+      shoulders: 'Shoulders',
+      biceps: 'Arms',
+      triceps: 'Arms',
+      glutes: 'Glutes',
+      quads: 'Legs',
+      hamstrings: 'Legs',
+      calves: 'Legs',
+      core: 'Core',
+    };
+    const equip = Array.isArray(c.equipment) && c.equipment.length > 0 ? c.equipment : ['bodyweight'];
+    const created: Exercise = {
+      id: uid('ex'),
+      externalId: extId,
+      source: 'CUSTOM',
+      name,
+      description:
+        c.description?.trim() ||
+        `Custom ${muscle} movement (${equip.join(', ').replace(/_/g, ' ')}).`,
+      primaryMuscle: muscle,
+      secondaryMuscles: Array.isArray(c.secondaryMuscles) ? c.secondaryMuscles : [],
+      category: c.category || categoryMap[muscle] || 'Full Body',
+      equipment: equip,
+      difficulty: c.difficulty || 'INTERMEDIATE',
+      movementPattern: c.movementPattern || inferMovementPatternClient(name, muscle),
+      isCompound: c.isCompound ?? (c.secondaryMuscles?.length ?? 0) > 0,
+      contraindications: [],
+      instructions:
+        Array.isArray(c.instructions) && c.instructions.length > 0
+          ? c.instructions
+          : [
+              'Set up with a braced core and stable stance before starting the movement.',
+              'Move smoothly through a controlled full range of motion targeting the working muscle.',
+              'Control the lowering phase for 2 seconds and breathe steadily on every rep.',
+            ],
+      cues:
+        Array.isArray(c.cues) && c.cues.length > 0
+          ? c.cues
+          : ['Prioritize clean form and controlled tempo'],
+      imageUrl: c.imageUrl ?? null,
+      videoUrl:
+        c.videoUrl ??
+        `https://www.youtube.com/results?search_query=${encodeURIComponent(name + ' proper form')}`,
+    };
+    store.exercises.unshift(created);
+    saveStore(store);
+    return { exercise: created } as T;
+  }
+
   if (pathname === '/exercises/meta/filters' && method === 'GET') {
     return {
       muscles: Array.from(new Set(store.exercises.map((e) => e.primaryMuscle))).sort(),
