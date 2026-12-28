@@ -185,11 +185,14 @@ export default function AppShell() {
         </div>
       </header>
 
-      {/* Mobile Drawer */}
+      {/* Mobile Drawer (opens from the right edge, aligned with the burger menu button) */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 bg-[#071426]/60 backdrop-blur-sm lg:hidden" onClick={() => setMobileMenuOpen(false)}>
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-[#071426]/60 backdrop-blur-sm lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        >
           <div
-            className="flex h-full w-72 flex-col justify-between overflow-y-auto bg-white p-4 dark:bg-[#0B1B36]"
+            className="flex h-full w-72 flex-col justify-between overflow-y-auto border-l border-[#AAC4F5]/70 bg-white p-4 shadow-2xl dark:border-[#0D47A1]/60 dark:bg-[#0B1B36]"
             onClick={(e) => e.stopPropagation()}
           >
             <div>
