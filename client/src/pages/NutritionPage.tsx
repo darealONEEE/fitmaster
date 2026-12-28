@@ -1,15 +1,28 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Calendar,
   Droplets,
   Flame,
+  Minus,
   Plus,
+  RefreshCw,
+  RotateCcw,
   Search,
   Utensils,
   Zap,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
+import {
+  dateSeedNumber,
+  filterMealsForDiet,
+  filterStaplesForDiet,
+  getLocalDateKey,
+  MEAL_SLOT_SHARES,
+  MealSlotKey,
+  pickRotatedStaples,
+} from '../data/nutritionPools';
 import { formatGoalLabel, NutritionTargets } from '../types';
 
 interface FoodItem {
@@ -45,15 +58,51 @@ interface NutritionResponse {
   hydrationReminders: string[];
 }
 
+const MEAL_SLOTS: MealSlotKey[] = [
+  'Breakfast',
+  'Lunch',
+  'Dinner',
+  'Snack / Post-Workout',
+];
+
 export default function NutritionPage() {
   const { user } = useAuth();
+  const [todayKey, setTodayKey] = useState<string>(() => getLocalDateKey());
   const [data, setData] = useState<NutritionResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [foodTab, setFoodTab] = useState<'bulking' | 'cutting'>('bulking');
-  const waterStorageKey = `fitmaster_water_${user?.id ?? 'guest'}_${new Date().toISOString().slice(0, 10)}`;
+
+  const userKey = user?.id ?? 'account';
+  const waterStorageKey = `fitmaster_water_${userKey}_${todayKey}`;
+  const mealOffsetKey = `fitmaster_meal_offsets_${userKey}_${todayKey}`;
+  const foodOffsetKey = `fitmaster_food_offsets_${userKey}_${todayKey}`;
+
+  // Hydration tracker starts fresh at 0 every new calendar day
   const [waterGlasses, setWaterGlasses] = useState<number>(() => {
     const saved = localStorage.getItem(waterStorageKey);
-    return saved ? Number(saved) : 3;
+    return saved ? Math.max(0, Number(saved) || 0) : 0;
+  });
+
+  // Per-meal regenerate offsets (persisted per local day so every day auto-generates fresh meals!)
+  const [mealOffsets, setMealOffsets] = useState<Record<MealSlotKey, number>>(() => {
+    try {
+      const saved = localStorage.getItem(mealOffsetKey);
+      if (saved) return JSON.parse(saved) as Record<MealSlotKey, number>;
+    } catch {
+      // ignore
+    }
+    return { Breakfast: 0, Lunch: 0, Dinner: 0, 'Snack / Post-Workout': 0 };
+  });
+
+  // Everyday foods regenerate offsets (bulking & cutting independently)
+  const [foodOffsets, setFoodOffsets] = useState<{ bulking: number; cutting: number }>(() => {
+    try {
+      const saved = localStorage.getItem(foodOffsetKey);
+      if (saved) return JSON.parse(saved) as { bulking: number; cutting: number };
+    } catch {
+      // ignore
+    }
+    return { bulking: 0, cutting: 0 };
   });
 
   // Food search (USDA + local fallback)
@@ -61,6 +110,48 @@ export default function NutritionPage() {
   const [searchResults, setSearchResults] = useState<FoodItem[]>([]);
   const [searchSource, setSearchSource] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
+
+  // Automatic midnight rollover check: resets hydration to 0 & generates a fresh day's food automatically
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const currentKey = getLocalDateKey();
+      if (currentKey !== todayKey) {
+        setTodayKey(currentKey);
+        setWaterGlasses(0);
+        setMealOffsets({ Breakfast: 0, Lunch: 0, Dinner: 0, 'Snack / Post-Workout': 0 });
+        setFoodOffsets({ bulking: 0, cutting: 0 });
+      }
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, [todayKey]);
+
+  // Reload stored daily hydration/offsets when user or date changes
+  useEffect(() => {
+    const savedWater = localStorage.getItem(waterStorageKey);
+    setWaterGlasses(savedWater ? Math.max(0, Number(savedWater) || 0) : 0);
+
+    try {
+      const savedMeals = localStorage.getItem(mealOffsetKey);
+      setMealOffsets(
+        savedMeals
+          ? (JSON.parse(savedMeals) as Record<MealSlotKey, number>)
+          : { Breakfast: 0, Lunch: 0, Dinner: 0, 'Snack / Post-Workout': 0 }
+      );
+    } catch {
+      setMealOffsets({ Breakfast: 0, Lunch: 0, Dinner: 0, 'Snack / Post-Workout': 0 });
+    }
+
+    try {
+      const savedFoods = localStorage.getItem(foodOffsetKey);
+      setFoodOffsets(
+        savedFoods
+          ? (JSON.parse(savedFoods) as { bulking: number; cutting: number })
+          : { bulking: 0, cutting: 0 }
+      );
+    } catch {
+      setFoodOffsets({ bulking: 0, cutting: 0 });
+    }
+  }, [waterStorageKey, mealOffsetKey, foodOffsetKey]);
 
   useEffect(() => {
     apiRequest<NutritionResponse>('/nutrition/plan')
@@ -71,10 +162,39 @@ export default function NutritionPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  const addWaterGlass = () => {
-    const next = Math.min(20, waterGlasses + 1);
-    setWaterGlasses(next);
-    localStorage.setItem(waterStorageKey, String(next));
+  const updateWater = (next: number) => {
+    const clamped = Math.max(0, Math.min(24, next));
+    setWaterGlasses(clamped);
+    localStorage.setItem(waterStorageKey, String(clamped));
+  };
+
+  const regenerateMealSlot = (slot: MealSlotKey) => {
+    setMealOffsets((prev) => {
+      const next = { ...prev, [slot]: (prev[slot] ?? 0) + 1 };
+      localStorage.setItem(mealOffsetKey, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const regenerateAllMeals = () => {
+    setMealOffsets((prev) => {
+      const next: Record<MealSlotKey, number> = {
+        Breakfast: (prev.Breakfast ?? 0) + 1,
+        Lunch: (prev.Lunch ?? 0) + 1,
+        Dinner: (prev.Dinner ?? 0) + 1,
+        'Snack / Post-Workout': (prev['Snack / Post-Workout'] ?? 0) + 1,
+      };
+      localStorage.setItem(mealOffsetKey, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const regenerateEverydayFoods = () => {
+    setFoodOffsets((prev) => {
+      const next = { ...prev, [foodTab]: prev[foodTab] + 1 };
+      localStorage.setItem(foodOffsetKey, JSON.stringify(next));
+      return next;
+    });
   };
 
   const handleFoodSearch = async (e: React.FormEvent) => {
@@ -92,6 +212,37 @@ export default function NutritionPage() {
     }
   };
 
+  const dailySeed = useMemo(() => dateSeedNumber(todayKey), [todayKey]);
+
+  const dailyMeals = useMemo(() => {
+    if (!data) return [];
+    const prefs = data.profileSummary.dietaryPreferences || [];
+    return MEAL_SLOTS.map((slot, idx) => {
+      const pool = filterMealsForDiet(slot, prefs);
+      const offset = mealOffsets[slot] ?? 0;
+      const picked = pool[(dailySeed + idx * 3 + offset) % pool.length];
+      const share = MEAL_SLOT_SHARES[slot];
+      return {
+        meal: slot,
+        title: picked.title,
+        description: picked.description,
+        approxMacros: {
+          calories: Math.round(data.targets.dailyCalories * share),
+          proteinG: Math.round(data.targets.proteinG * share),
+        },
+        poolCount: pool.length,
+      };
+    });
+  }, [data, dailySeed, mealOffsets]);
+
+  const displayedFoods = useMemo(() => {
+    if (!data) return [];
+    const prefs = data.profileSummary.dietaryPreferences || [];
+    const pool = filterStaplesForDiet(foodTab, prefs);
+    const offset = foodOffsets[foodTab] ?? 0;
+    return pickRotatedStaples(pool, dailySeed + offset * 3 + (foodTab === 'cutting' ? 5 : 0), 8);
+  }, [data, foodTab, dailySeed, foodOffsets]);
+
   if (loading) {
     return <div className="h-64 animate-pulse rounded-2xl bg-slate-200 dark:bg-slate-800/60" />;
   }
@@ -101,7 +252,11 @@ export default function NutritionPage() {
   const { targets } = data;
   const targetGlasses = Math.round(targets.hydrationLiters * 4);
   const hydrationPct = Math.min(100, Math.round((waterGlasses / Math.max(1, targetGlasses)) * 100));
-  const displayedFoods = foodTab === 'bulking' ? data.bulkingFoods : data.cuttingFoods;
+  const prettyToday = new Date(`${todayKey}T12:00:00`).toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
 
   return (
     <div className="space-y-6">
@@ -115,9 +270,14 @@ export default function NutritionPage() {
       <div className="card p-6">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-[#2196F3] dark:text-[#90CAF9]">
-              Goal: {formatGoalLabel(data.profileSummary.primaryGoal)}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#2196F3] dark:text-[#90CAF9]">
+                Goal: {formatGoalLabel(data.profileSummary.primaryGoal)}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-md bg-[#E3F2FD] px-2 py-0.5 font-mono text-[10px] font-bold text-[#0D47A1] dark:bg-[#0D47A1]/40 dark:text-[#90CAF9]">
+                <Calendar className="h-3 w-3" /> Menu for {prettyToday}
+              </span>
+            </div>
             <h1 className="mt-1 font-display text-2xl font-bold sm:text-3xl">
               Nutrition &amp; Fueling Guide
             </h1>
@@ -171,27 +331,50 @@ export default function NutritionPage() {
       {/* Meal Ideas + Hydration Tracker */}
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="card p-6 lg:col-span-7">
-          <div className="flex items-center gap-2">
-            <Utensils className="h-5 w-5 text-[#2196F3] dark:text-[#90CAF9]" />
-            <h2 className="font-display text-xl font-bold">Practical Daily Meal Suggestions</h2>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <Utensils className="h-5 w-5 text-[#2196F3] dark:text-[#90CAF9]" />
+                <h2 className="font-display text-xl font-bold">Practical Daily Meal Suggestions</h2>
+              </div>
+              <p className="mt-1 text-xs text-slate-500">
+                Auto-refreshes every day · Tailored to ({data.profileSummary.dietaryPreferences.map((d) => d.replace(/_/g, ' ')).join(', ')})
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={regenerateAllMeals}
+              className="btn-secondary py-1.5 text-xs"
+            >
+              <RefreshCw className="h-3.5 w-3.5 text-[#2196F3]" /> Regenerate All
+            </button>
           </div>
-          <p className="mt-1 text-xs text-slate-500">
-            Tailored to your preferences ({data.profileSummary.dietaryPreferences.map((d) => d.replace(/_/g, ' ')).join(', ')})
-          </p>
 
           <div className="mt-4 space-y-3">
-            {data.mealSuggestions.map((m) => (
+            {dailyMeals.map((m) => (
               <div
                 key={m.meal}
                 className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-[#0D47A1]/50 dark:bg-[#060E1F]/65"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#2196F3] dark:text-[#90CAF9]">{m.meal}</span>
-                  <span className="text-xs font-semibold text-slate-500">
-                    ~{m.approxMacros.calories} kcal • ~{m.approxMacros.proteinG}g protein
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#2196F3] dark:text-[#90CAF9]">
+                    {m.meal}
                   </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-500">
+                      ~{m.approxMacros.calories} kcal • ~{m.approxMacros.proteinG}g protein
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => regenerateMealSlot(m.meal)}
+                      title={`Regenerate ${m.meal}`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#AAC4F5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0D47A1] transition-colors hover:border-[#2196F3] hover:bg-[#E3F2FD] dark:border-[#0D47A1] dark:bg-[#0B1B36] dark:text-[#90CAF9]"
+                    >
+                      <RefreshCw className="h-3 w-3 text-[#2196F3]" /> Swap Meal
+                    </button>
+                  </div>
                 </div>
-                <h3 className="mt-1 font-display text-base font-bold">{m.title}</h3>
+                <h3 className="mt-1.5 font-display text-base font-bold">{m.title}</h3>
                 <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                   {m.description}
                 </p>
@@ -212,19 +395,47 @@ export default function NutritionPage() {
                 {(waterGlasses * 0.25).toFixed(2)} / {targets.hydrationLiters} L
               </span>
             </div>
+            <p className="mt-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#AAC4F5]">
+              {prettyToday} · Resets automatically at midnight
+            </p>
 
-            <div className="mt-4 h-3 w-full overflow-hidden rounded-full bg-[#E3F2FD] dark:bg-[#071426]">
+            <div className="mt-3 h-3 w-full overflow-hidden rounded-full bg-[#E3F2FD] dark:bg-[#071426]">
               <div
                 className="h-full rounded-full bg-[#2196F3] transition-all duration-300"
                 style={{ width: `${hydrationPct}%` }}
               />
             </div>
 
-            <div className="mt-4 flex items-center justify-between">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-slate-500">{waterGlasses} of {targetGlasses} glasses (250 ml)</p>
-              <button onClick={addWaterGlass} className="btn-secondary py-1.5 text-xs">
-                <Plus className="h-3.5 w-3.5 text-[#2196F3]" /> +1 Glass (250ml)
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => updateWater(waterGlasses - 1)}
+                  disabled={waterGlasses === 0}
+                  title="Remove 1 glass"
+                  className="btn-secondary px-2 py-1.5 text-xs disabled:opacity-40"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateWater(waterGlasses + 1)}
+                  className="btn-primary py-1.5 text-xs"
+                >
+                  <Plus className="h-3.5 w-3.5" /> +1 Glass
+                </button>
+                {waterGlasses > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => updateWater(0)}
+                    title="Reset today's water"
+                    className="btn-ghost px-2 py-1.5 text-xs"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
 
             <ul className="mt-4 list-disc space-y-1.5 pl-4 text-xs text-slate-600 dark:text-slate-400">
@@ -257,34 +468,47 @@ export default function NutritionPage() {
         </div>
       </div>
 
-      {/* Affordable Foods for Bulking & Cutting */}
+      {/* Affordable Foods for Bulking & Cutting (Daily Rotation + Regenerate) */}
       <div className="card p-6">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div>
             <h2 className="font-display text-xl font-bold">Affordable Everyday Foods</h2>
-            <p className="text-xs text-slate-500">Practical, grocery-friendly staples tailored to your dietary preferences.</p>
+            <p className="text-xs text-slate-500">
+              Fresh grocery-friendly staples generated daily — tap Regenerate anytime for new options.
+            </p>
           </div>
-          <div className="inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={() => setFoodTab('bulking')}
-              className={`rounded-lg px-4 py-1.5 text-xs font-bold transition-all ${
-                foodTab === 'bulking'
-                  ? 'bg-[#2196F3] text-white'
-                  : 'text-slate-600 dark:text-slate-300'
-              }`}
+              type="button"
+              onClick={regenerateEverydayFoods}
+              className="btn-secondary py-1.5 text-xs"
             >
-              Bulking Staples
+              <RefreshCw className="h-3.5 w-3.5 text-[#2196F3]" /> Regenerate Foods
             </button>
-            <button
-              onClick={() => setFoodTab('cutting')}
-              className={`rounded-lg px-4 py-1.5 text-xs font-bold transition-all ${
-                foodTab === 'cutting'
-                  ? 'bg-[#2196F3] text-white'
-                  : 'text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              Cutting Staples
-            </button>
+            <div className="inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => setFoodTab('bulking')}
+                className={`rounded-lg px-4 py-1.5 text-xs font-bold transition-all ${
+                  foodTab === 'bulking'
+                    ? 'bg-[#2196F3] text-white'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Bulking Staples
+              </button>
+              <button
+                type="button"
+                onClick={() => setFoodTab('cutting')}
+                className={`rounded-lg px-4 py-1.5 text-xs font-bold transition-all ${
+                  foodTab === 'cutting'
+                    ? 'bg-[#2196F3] text-white'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Cutting Staples
+              </button>
+            </div>
           </div>
         </div>
 

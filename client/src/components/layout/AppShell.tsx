@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
 import {
   Apple,
-  BookOpen,
   ClipboardList,
   Download,
   Dumbbell,
@@ -29,7 +28,6 @@ const NAV_ITEMS = [
   { to: '/workouts', label: 'Workout Plan', icon: Dumbbell },
   { to: '/exercises', label: 'Exercise Library', icon: Library },
   { to: '/nutrition', label: 'Nutrition', icon: Apple },
-  { to: '/lifestyle', label: 'Lifestyle & Tips', icon: BookOpen },
   { to: '/progress', label: 'Progress', icon: TrendingUp },
   { to: '/settings', label: 'Profile & Settings', icon: Settings },
 ];

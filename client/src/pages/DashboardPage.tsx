@@ -420,9 +420,6 @@ export default function DashboardPage() {
             <div className="mt-3 rounded-xl bg-white/70 p-3 text-xs text-slate-700 dark:bg-slate-900/70 dark:text-slate-300">
               <strong>Today’s Action:</strong> {dailyTip.actionStep}
             </div>
-            <Link to="/lifestyle" className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#0D47A1] hover:underline dark:text-[#90CAF9]">
-              Explore all 11 coaching guides <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
           </div>
         </div>
       </div>

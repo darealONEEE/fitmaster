@@ -11,7 +11,6 @@ import DashboardPage from './pages/DashboardPage';
 import WorkoutPlanPage from './pages/WorkoutPlanPage';
 import ExerciseLibraryPage from './pages/ExerciseLibraryPage';
 import NutritionPage from './pages/NutritionPage';
-import LifestylePage from './pages/LifestylePage';
 import ProgressPage from './pages/ProgressPage';
 import ProfileSettingsPage from './pages/ProfileSettingsPage';
 
@@ -79,7 +78,6 @@ export default function App() {
                 <Route path="/workouts" element={<WorkoutPlanPage />} />
                 <Route path="/exercises" element={<ExerciseLibraryPage />} />
                 <Route path="/nutrition" element={<NutritionPage />} />
-                <Route path="/lifestyle" element={<LifestylePage />} />
                 <Route path="/progress" element={<ProgressPage />} />
                 <Route path="/settings" element={<ProfileSettingsPage />} />
               </Route>

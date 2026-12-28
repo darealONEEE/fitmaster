@@ -43,7 +43,7 @@ const workoutLogSchema = z.object({
   planId: z.string().optional().nullable(),
   workoutDayId: z.string().optional().nullable(),
   workoutTitle: z.string().trim().min(2).max(120),
-  durationMin: z.number().int().min(5).max(300).default(60),
+  durationMin: z.number().int().min(1).max(300).default(45),
   perceivedEffort: z.number().int().min(1).max(10).optional().nullable(),
   notes: z.string().max(500).optional().nullable(),
   exercises: z
@@ -53,7 +53,7 @@ const workoutLogSchema = z.object({
         exerciseName: z.string().trim().min(1).max(120),
         setsCompleted: z.number().int().min(1).max(20),
         repsPerSet: z.array(z.number().int().min(1).max(200)).default([]),
-        weightsKg: z.array(z.number().min(0).max(600)).default([]),
+        weightsKg: z.array(z.number().min(0).max(1500)).default([]),
         notes: z.string().max(300).optional().nullable(),
       })
     )

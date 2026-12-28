@@ -117,7 +117,6 @@ export default function LandingPage() {
             <Link to="/workouts" className="hover:text-[#2196F3] transition-colors">Workouts</Link>
             <Link to="/exercises" className="hover:text-[#2196F3] transition-colors">Exercises</Link>
             <Link to="/nutrition" className="hover:text-[#2196F3] transition-colors">Nutrition</Link>
-            <Link to="/lifestyle" className="hover:text-[#2196F3] transition-colors">Lifestyle</Link>
             <Link to="/progress" className="hover:text-[#2196F3] transition-colors">Progress</Link>
           </nav>
 

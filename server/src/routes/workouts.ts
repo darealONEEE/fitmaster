@@ -129,7 +129,14 @@ router.get('/active', async (req: AuthenticatedRequest, res: Response, next: Nex
       user?.profile?.experienceLevel ?? 'INTERMEDIATE'
     );
 
-    res.json({ plan, resumeState, insights });
+    const dayLogs: Record<string, (typeof workoutLogs)[number]> = {};
+    for (const log of workoutLogs) {
+      if (log.workoutDayId && !dayLogs[log.workoutDayId]) {
+        dayLogs[log.workoutDayId] = log;
+      }
+    }
+
+    res.json({ plan, resumeState, insights, dayLogs });
   } catch (err) {
     next(err);
   }

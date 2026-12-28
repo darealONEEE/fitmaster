@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
+  AlertCircle,
   CalendarClock,
   CheckCircle2,
   Clock,
@@ -8,6 +9,7 @@ import {
   Dumbbell,
   Edit3,
   ExternalLink,
+  FileText,
   Flame,
   Info,
   Play,
@@ -23,8 +25,16 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { apiRequest, ApiError } from '../lib/api';
+import { apiRequest } from '../lib/api';
 import { SmartInsightsPayload } from '../lib/smartCoach';
+import {
+  convertWeightText,
+  getStoredWeightUnit,
+  kgToUnit,
+  setStoredWeightUnit,
+  unitToKg,
+  WeightUnit,
+} from '../lib/weightUnit';
 import PlateWarmupModal from '../components/tools/PlateWarmupModal';
 import LiveWorkoutModal from '../components/workouts/LiveWorkoutModal';
 import AddExerciseModal from '../components/workouts/AddExerciseModal';
@@ -41,11 +51,35 @@ import {
   WorkoutPlan,
 } from '../types';
 
+interface LoggedExerciseReport {
+  id: string;
+  exerciseName: string;
+  setsCompleted: number;
+  repsPerSet: number[];
+  weightsKg: number[];
+  topWeightKg: number;
+  totalVolumeKg: number;
+  estimated1RmKg: number;
+}
+
+interface DayLogReport {
+  id: string;
+  workoutDayId?: string | null;
+  workoutTitle: string;
+  completedAt: string;
+  durationMin: number;
+  perceivedEffort?: number | null;
+  notes?: string | null;
+  exerciseLogs: LoggedExerciseReport[];
+}
+
 export default function WorkoutPlanPage() {
   const { user, setUser } = useAuth();
   const [searchParams] = useSearchParams();
   const initialDayParam = Number(searchParams.get('day'));
   const [plan, setPlan] = useState<WorkoutPlan | null>(null);
+  const [dayLogs, setDayLogs] = useState<Record<string, DayLogReport>>({});
+  const [weightUnit, setWeightUnit] = useState<WeightUnit>(() => getStoredWeightUnit());
   const [selectedDayNum, setSelectedDayNum] = useState<number>(() => {
     if (initialDayParam >= 1) return initialDayParam;
     const d = new Date().getDay();
@@ -75,32 +109,48 @@ export default function WorkoutPlanPage() {
   const [addingToDay, setAddingToDay] = useState<WorkoutDay | null>(null);
 
   const [loggingDay, setLoggingDay] = useState<WorkoutDay | null>(null);
-  const [logDuration, setLogDuration] = useState(60);
-  const [logRpe, setLogRpe] = useState(8);
+  const [logDurationText, setLogDurationText] = useState('60');
+  const [logRpeText, setLogRpeText] = useState('8');
   const [logNotes, setLogNotes] = useState('');
+  const [logError, setLogError] = useState<string | null>(null);
+  const [logValidation, setLogValidation] = useState(false);
   const [logRows, setLogRows] = useState<
-    { exerciseId: string; exerciseName: string; sets: number; reps: number; weightKg: number }[]
+    { exerciseId: string; exerciseName: string; setsText: string; repsText: string; weightText: string }[]
   >([]);
   const [savingLog, setSavingLog] = useState(false);
+
+  const switchUnit = (next: WeightUnit) => {
+    if (next === weightUnit) return;
+    setLogRows((prev) =>
+      prev.map((r) => ({
+        ...r,
+        weightText: convertWeightText(r.weightText, weightUnit, next),
+      }))
+    );
+    setWeightUnit(next);
+    setStoredWeightUnit(next);
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 4000);
   };
 
-  const fetchActivePlan = async () => {
+  const fetchActivePlan = async (preserveSelectedDay = false) => {
     try {
       const res = await apiRequest<{
         plan: WorkoutPlan | null;
         resumeState?: { currentDayNumber: number; nextWorkoutDayNumber?: number | null };
         insights?: SmartInsightsPayload;
+        dayLogs?: Record<string, DayLogReport>;
       }>('/workouts/active');
       setPlan(res.plan);
       if (res.insights) setInsights(res.insights);
+      if (res.dayLogs) setDayLogs(res.dayLogs);
       if (res.plan?.daysPerWeek) {
         setDaysPerWeek(res.plan.daysPerWeek);
       }
-      if (!initialDayParam && res.resumeState?.nextWorkoutDayNumber) {
+      if (!preserveSelectedDay && !initialDayParam && res.resumeState?.nextWorkoutDayNumber) {
         setSelectedDayNum(res.resumeState.nextWorkoutDayNumber);
       }
     } finally {
@@ -247,18 +297,24 @@ export default function WorkoutPlanPage() {
 
   const openLogModal = (day: WorkoutDay) => {
     setLoggingDay(day);
-    setLogDuration(day.estimatedMinutes || 60);
-    setLogRpe(8);
+    setLogDurationText(String(day.estimatedMinutes || 60));
+    setLogRpeText('8');
     setLogNotes('');
+    setLogError(null);
+    setLogValidation(false);
     setLogRows(
       day.exercises.map((item) => {
         const parsedRep = parseInt(item.reps, 10) || 10;
+        const baseKg =
+          item.exercise.equipment.includes('bodyweight') && item.exercise.equipment.length === 1
+            ? 0
+            : 20;
         return {
           exerciseId: item.exerciseId,
           exerciseName: item.exercise.name,
-          sets: item.sets,
-          reps: parsedRep,
-          weightKg: item.exercise.equipment.includes('bodyweight') && item.exercise.equipment.length === 1 ? 0 : 20,
+          setsText: String(item.sets),
+          repsText: String(parsedRep),
+          weightText: String(kgToUnit(baseKg, weightUnit)),
         };
       })
     );
@@ -266,6 +322,25 @@ export default function WorkoutPlanPage() {
 
   const submitWorkoutLog = async () => {
     if (!loggingDay || !plan) return;
+    setLogError(null);
+
+    const invalidRow = logRows.some(
+      (r) =>
+        r.setsText.trim() === '' ||
+        Number(r.setsText) < 1 ||
+        r.repsText.trim() === '' ||
+        Number(r.repsText) < 1 ||
+        r.weightText.trim() === '' ||
+        !Number.isFinite(Number(r.weightText)) ||
+        Number(r.weightText) < 0
+    );
+
+    if (invalidRow || logDurationText.trim() === '' || Number(logDurationText) < 1) {
+      setLogValidation(true);
+      setLogError('Sets, reps, weight, and duration cannot be blank. Please fill in all highlighted fields.');
+      return;
+    }
+
     setSavingLog(true);
     try {
       const res = await apiRequest<{ newRecords: { exerciseName: string; value: number }[] }>(
@@ -276,35 +351,37 @@ export default function WorkoutPlanPage() {
             planId: plan.id,
             workoutDayId: loggingDay.id,
             workoutTitle: loggingDay.title,
-            durationMin: Number(logDuration),
-            perceivedEffort: Number(logRpe),
+            durationMin: Math.max(1, Math.min(300, Math.round(Number(logDurationText)))),
+            perceivedEffort: Math.max(1, Math.min(10, Math.round(Number(logRpeText) || 8))),
             notes: logNotes.trim() || null,
             exercises: logRows.map((r) => {
-              const safeSets = Math.max(1, Math.min(20, Math.round(Number(r.sets) || 1)));
-              const safeReps = Math.max(1, Math.min(200, Math.round(Number(r.reps) || 1)));
-              const safeWeight = Math.max(0, Number(r.weightKg) || 0);
+              const safeSets = Math.max(1, Math.min(20, Math.round(Number(r.setsText))));
+              const safeReps = Math.max(1, Math.min(200, Math.round(Number(r.repsText))));
+              const safeWeightKg = unitToKg(Math.max(0, Number(r.weightText)), weightUnit);
               return {
                 exerciseId: r.exerciseId,
                 exerciseName: r.exerciseName,
                 setsCompleted: safeSets,
                 repsPerSet: Array(safeSets).fill(safeReps),
-                weightsKg: Array(safeSets).fill(safeWeight),
+                weightsKg: Array(safeSets).fill(safeWeightKg),
               };
             }),
           }),
         }
       );
       setLoggingDay(null);
-      await fetchActivePlan();
+      await fetchActivePlan(true);
       if (res.newRecords?.length) {
         showToast(
           `Workout logged — ${res.newRecords.length} new Personal Record(s): ${res.newRecords
-            .map((p) => `${p.exerciseName} (${p.value}kg)`)
+            .map((p) => `${p.exerciseName} (${kgToUnit(p.value, weightUnit)} ${weightUnit})`)
             .join(', ')}`
         );
       } else {
         showToast('Workout logged to your progress history!');
       }
+    } catch (err) {
+      setLogError(err instanceof Error ? err.message : 'Could not save workout log. Please try again.');
     } finally {
       setSavingLog(false);
     }
@@ -551,6 +628,15 @@ export default function WorkoutPlanPage() {
                     >
                       <RotateCcw className="h-3.5 w-3.5" /> Undo Skip &amp; Pull Schedule Back
                     </button>
+                  ) : activeDay.status === 'COMPLETED' ? (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#2196F3] bg-[#E3F2FD] px-3 py-2 text-xs font-bold text-[#0D47A1] dark:bg-[#0D47A1]/40 dark:text-[#E3F2FD]">
+                        <CheckCircle2 className="h-4 w-4 text-[#2196F3]" /> Session Completed
+                      </span>
+                      <Link to="/progress" className="btn-secondary text-xs">
+                        <FileText className="h-3.5 w-3.5 text-[#2196F3]" /> View Progress History
+                      </Link>
+                    </>
                   ) : (
                     <>
                       <button onClick={() => openAddModal(activeDay)} className="btn-secondary text-xs">
@@ -558,15 +644,13 @@ export default function WorkoutPlanPage() {
                       </button>
                       {!activeDay.isRestDay && (
                         <>
-                          {activeDay.status !== 'COMPLETED' && (
-                            <button
-                              onClick={() => handleSkipDay(activeDay)}
-                              disabled={skipping}
-                              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#2196F3] bg-[#E3F2FD] px-3 py-2 text-xs font-semibold text-[#0D47A1] transition-colors hover:bg-[#90CAF9]/40 dark:border-[#2196F3]/60 dark:bg-[#0D47A1]/30 dark:text-[#E3F2FD] dark:hover:bg-[#0D47A1]/55"
-                            >
-                              <SkipForward className="h-3.5 w-3.5" /> Skip Gym Day
-                            </button>
-                          )}
+                          <button
+                            onClick={() => handleSkipDay(activeDay)}
+                            disabled={skipping}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#2196F3] bg-[#E3F2FD] px-3 py-2 text-xs font-semibold text-[#0D47A1] transition-colors hover:bg-[#90CAF9]/40 dark:border-[#2196F3]/60 dark:bg-[#0D47A1]/30 dark:text-[#E3F2FD] dark:hover:bg-[#0D47A1]/55"
+                          >
+                            <SkipForward className="h-3.5 w-3.5" /> Skip Gym Day
+                          </button>
                           <button
                             onClick={() => setLiveSessionDay(activeDay)}
                             className="btn-primary text-xs"
@@ -583,6 +667,124 @@ export default function WorkoutPlanPage() {
                 </div>
               </div>
 
+              {/* Completed Session Report View (for finished past sessions) */}
+              {activeDay.status === 'COMPLETED' ? (
+                <div className="mt-5 space-y-4">
+                  <div className="rounded-2xl border border-[#2196F3]/60 bg-[#E3F2FD]/65 p-5 dark:border-[#2196F3]/50 dark:bg-[#0D47A1]/25">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#2196F3] dark:text-[#90CAF9]">
+                          <FileText className="h-3.5 w-3.5" /> Completed Workout Report
+                        </span>
+                        <h3 className="mt-1 font-display text-lg font-bold text-[#0D47A1] dark:text-[#E3F2FD]">
+                          {dayLogs[activeDay.id]?.workoutTitle || activeDay.title}
+                        </h3>
+                        {dayLogs[activeDay.id]?.completedAt && (
+                          <p className="mt-0.5 text-xs text-slate-600 dark:text-[#AAC4F5]">
+                            Logged on {new Date(dayLogs[activeDay.id].completedAt).toLocaleString()}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="inline-flex rounded-lg border border-[#AAC4F5] bg-white p-0.5 dark:border-[#0D47A1] dark:bg-[#071426]">
+                        <button
+                          type="button"
+                          onClick={() => switchUnit('kg')}
+                          className={`rounded-md px-2.5 py-1 font-mono text-xs font-bold ${
+                            weightUnit === 'kg'
+                              ? 'bg-[#0D47A1] text-white dark:bg-[#2196F3]'
+                              : 'text-[#0D47A1] dark:text-[#AAC4F5]'
+                          }`}
+                        >
+                          kg
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => switchUnit('lb')}
+                          className={`rounded-md px-2.5 py-1 font-mono text-xs font-bold ${
+                            weightUnit === 'lb'
+                              ? 'bg-[#0D47A1] text-white dark:bg-[#2196F3]'
+                              : 'text-[#0D47A1] dark:text-[#AAC4F5]'
+                          }`}
+                        >
+                          lb
+                        </button>
+                      </div>
+                    </div>
+
+                    {dayLogs[activeDay.id] ? (
+                      <>
+                        <div className="mt-4 grid grid-cols-3 gap-3">
+                          <div className="rounded-xl bg-white p-3 dark:bg-[#071426]/80">
+                            <p className="font-mono text-[10px] font-bold uppercase text-slate-500">Duration</p>
+                            <p className="mt-1 font-display text-lg font-bold text-[#0D47A1] dark:text-[#E3F2FD]">
+                              {dayLogs[activeDay.id].durationMin} min
+                            </p>
+                          </div>
+                          <div className="rounded-xl bg-white p-3 dark:bg-[#071426]/80">
+                            <p className="font-mono text-[10px] font-bold uppercase text-slate-500">Effort (RPE)</p>
+                            <p className="mt-1 font-display text-lg font-bold text-[#0D47A1] dark:text-[#E3F2FD]">
+                              {dayLogs[activeDay.id].perceivedEffort ?? '—'} / 10
+                            </p>
+                          </div>
+                          <div className="rounded-xl bg-white p-3 dark:bg-[#071426]/80">
+                            <p className="font-mono text-[10px] font-bold uppercase text-slate-500">Total Volume</p>
+                            <p className="mt-1 font-display text-lg font-bold text-[#2196F3] dark:text-[#90CAF9]">
+                              {Math.round(
+                                kgToUnit(
+                                  dayLogs[activeDay.id].exerciseLogs.reduce(
+                                    (s, e) => s + e.totalVolumeKg,
+                                    0
+                                  ),
+                                  weightUnit
+                                )
+                              ).toLocaleString()}{' '}
+                              {weightUnit}
+                            </p>
+                          </div>
+                        </div>
+
+                        {dayLogs[activeDay.id].notes && (
+                          <div className="mt-3 rounded-xl bg-white/85 px-3.5 py-2.5 text-xs text-slate-700 dark:bg-[#071426]/70 dark:text-[#E3F2FD]">
+                            <strong>Session Notes:</strong> {dayLogs[activeDay.id].notes}
+                          </div>
+                        )}
+
+                        <div className="mt-4 space-y-2">
+                          {dayLogs[activeDay.id].exerciseLogs.map((exLog, idx) => (
+                            <div
+                              key={exLog.id || idx}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#AAC4F5]/70 bg-white px-4 py-3 text-xs dark:border-[#0D47A1]/60 dark:bg-[#071426]/80"
+                            >
+                              <div>
+                                <p className="font-display text-sm font-bold text-[#0D47A1] dark:text-[#E3F2FD]">
+                                  {idx + 1}. {exLog.exerciseName}
+                                </p>
+                                <p className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-[#AAC4F5]">
+                                  {exLog.setsCompleted} sets · Reps: {exLog.repsPerSet.join(', ')}
+                                </p>
+                              </div>
+                              <div className="text-right font-mono">
+                                <p className="font-bold text-[#0D47A1] dark:text-[#90CAF9]">
+                                  Top: {kgToUnit(exLog.topWeightKg, weightUnit)} {weightUnit}
+                                </p>
+                                <p className="text-[11px] text-slate-500 dark:text-[#AAC4F5]">
+                                  Vol: {Math.round(kgToUnit(exLog.totalVolumeKg, weightUnit)).toLocaleString()} {weightUnit}
+                                </p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <p className="mt-3 text-xs text-slate-600 dark:text-[#AAC4F5]">
+                        This workout day is marked completed. Visit your Progress page for full historical analytics.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <>
               {/* Warmup */}
               <div className="mt-4 rounded-xl border border-[#AAC4F5]/80 bg-[#E3F2FD]/55 px-4 py-3 text-xs dark:border-[#0D47A1]/60 dark:bg-[#0D47A1]/25">
                 <strong className="text-[#0D47A1] dark:text-[#90CAF9]">Warm-Up: </strong>
@@ -737,6 +939,8 @@ export default function WorkoutPlanPage() {
                 <strong className="text-[#0D47A1] dark:text-[#90CAF9]">Cooldown &amp; Mobility: </strong>
                 <span className="text-slate-700 dark:text-[#E3F2FD]">{activeDay.cooldownNotes}</span>
               </div>
+                </>
+              )}
             </div>
           )}
         </>
@@ -878,24 +1082,71 @@ export default function WorkoutPlanPage() {
       {loggingDay && (
         <div className="fixed inset-0 z-[60] !mt-0 flex items-center justify-center bg-[#071426]/75 p-4 backdrop-blur-sm" onClick={() => setLoggingDay(null)}>
           <div className="card max-h-[90vh] w-full max-w-2xl overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <span className="flex items-center gap-1 text-xs font-bold uppercase text-[#2196F3] dark:text-[#90CAF9]">
                   <Trophy className="h-3.5 w-3.5" /> Auto PR Detection Enabled
                 </span>
                 <h3 className="font-display text-xl font-bold">Log: {loggingDay.title}</h3>
               </div>
-              <button onClick={() => setLoggingDay(null)} className="btn-ghost p-1"><X className="h-5 w-5" /></button>
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-lg border border-[#AAC4F5] bg-[#E3F2FD]/70 p-0.5 dark:border-[#0D47A1] dark:bg-[#071426]">
+                  <button
+                    type="button"
+                    onClick={() => switchUnit('kg')}
+                    className={`rounded-md px-2.5 py-1 font-mono text-xs font-bold ${
+                      weightUnit === 'kg'
+                        ? 'bg-[#0D47A1] text-white dark:bg-[#2196F3]'
+                        : 'text-[#0D47A1] dark:text-[#AAC4F5]'
+                    }`}
+                  >
+                    kg
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchUnit('lb')}
+                    className={`rounded-md px-2.5 py-1 font-mono text-xs font-bold ${
+                      weightUnit === 'lb'
+                        ? 'bg-[#0D47A1] text-white dark:bg-[#2196F3]'
+                        : 'text-[#0D47A1] dark:text-[#AAC4F5]'
+                    }`}
+                  >
+                    lb
+                  </button>
+                </div>
+                <button onClick={() => setLoggingDay(null)} className="btn-ghost p-1"><X className="h-5 w-5" /></button>
+              </div>
             </div>
+
+            {logError && (
+              <div className="mt-4 flex items-center gap-2 rounded-lg border border-[#0D47A1] bg-[#E3F2FD] px-3.5 py-2.5 text-xs font-semibold text-[#0D47A1]">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{logError}</span>
+              </div>
+            )}
 
             <div className="mt-4 grid grid-cols-2 gap-3">
               <div>
                 <label className="label-text">Duration (min)</label>
-                <input type="number" min={5} max={240} value={logDuration} onChange={(e) => setLogDuration(Number(e.target.value))} className="input-field" />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={logDurationText}
+                  onChange={(e) => setLogDurationText(e.target.value.replace(/[^0-9]/g, ''))}
+                  placeholder="45"
+                  className={`input-field ${logValidation && (logDurationText.trim() === '' || Number(logDurationText) < 1) ? 'border-2 border-[#0D47A1] bg-[#E3F2FD]' : ''}`}
+                />
               </div>
               <div>
                 <label className="label-text">Effort (RPE 1–10)</label>
-                <input type="number" min={1} max={10} value={logRpe} onChange={(e) => setLogRpe(Number(e.target.value))} className="input-field" />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={logRpeText}
+                  onChange={(e) => setLogRpeText(e.target.value.replace(/[^0-9]/g, ''))}
+                  placeholder="8"
+                  className="input-field"
+                />
               </div>
             </div>
 
@@ -909,44 +1160,51 @@ export default function WorkoutPlanPage() {
                   <div className="col-span-4 sm:col-span-2">
                     <label className="text-[10px] text-slate-500">Sets</label>
                     <input
-                      type="number"
-                      min={1}
-                      value={row.sets}
-                      onChange={(e) =>
+                      type="text"
+                      inputMode="numeric"
+                      value={row.setsText}
+                      placeholder="3"
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/[^0-9]/g, '');
                         setLogRows((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, sets: Number(e.target.value) } : r))
-                        )
-                      }
-                      className="input-field py-1.5 text-xs"
+                          prev.map((r, i) => (i === idx ? { ...r, setsText: val } : r))
+                        );
+                      }}
+                      className={`input-field py-1.5 text-xs ${logValidation && (row.setsText.trim() === '' || Number(row.setsText) < 1) ? 'border-2 border-[#0D47A1] bg-[#E3F2FD]' : ''}`}
                     />
                   </div>
                   <div className="col-span-4 sm:col-span-2">
                     <label className="text-[10px] text-slate-500">Reps/Set</label>
                     <input
-                      type="number"
-                      min={1}
-                      value={row.reps}
-                      onChange={(e) =>
+                      type="text"
+                      inputMode="numeric"
+                      value={row.repsText}
+                      placeholder="10"
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/[^0-9]/g, '');
                         setLogRows((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, reps: Number(e.target.value) } : r))
-                        )
-                      }
-                      className="input-field py-1.5 text-xs"
+                          prev.map((r, i) => (i === idx ? { ...r, repsText: val } : r))
+                        );
+                      }}
+                      className={`input-field py-1.5 text-xs ${logValidation && (row.repsText.trim() === '' || Number(row.repsText) < 1) ? 'border-2 border-[#0D47A1] bg-[#E3F2FD]' : ''}`}
                     />
                   </div>
                   <div className="col-span-4 sm:col-span-3">
-                    <label className="text-[10px] text-slate-500">Weight (kg)</label>
+                    <label className="text-[10px] text-slate-500">Weight ({weightUnit})</label>
                     <input
-                      type="number"
-                      min={0}
-                      step="0.5"
-                      value={row.weightKg}
-                      onChange={(e) =>
+                      type="text"
+                      inputMode="decimal"
+                      value={row.weightText}
+                      placeholder="0"
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^0-9.]/g, '');
+                        const parts = raw.split('.');
+                        const val = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : raw;
                         setLogRows((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, weightKg: Number(e.target.value) } : r))
-                        )
-                      }
-                      className="input-field py-1.5 text-xs"
+                          prev.map((r, i) => (i === idx ? { ...r, weightText: val } : r))
+                        );
+                      }}
+                      className={`input-field py-1.5 text-xs ${logValidation && row.weightText.trim() === '' ? 'border-2 border-[#0D47A1] bg-[#E3F2FD]' : ''}`}
                     />
                   </div>
                 </div>
@@ -986,7 +1244,7 @@ export default function WorkoutPlanPage() {
           onClose={() => setLiveSessionDay(null)}
           onCompleted={async (msg) => {
             setLiveSessionDay(null);
-            await fetchActivePlan();
+            await fetchActivePlan(true);
             showToast(msg);
           }}
         />

@@ -1334,7 +1334,13 @@ export async function handleLocalApiRequest<T>(path: string, options: RequestIni
       store.exercises,
       store.user.profile?.experienceLevel ?? 'INTERMEDIATE'
     );
-    return { plan, resumeState: computeResumeState(store), insights } as T;
+    const dayLogs: Record<string, (typeof store.workoutLogs)[number]> = {};
+    for (const log of [...store.workoutLogs].sort((a, b) => b.completedAt.localeCompare(a.completedAt))) {
+      if (log.workoutDayId && !dayLogs[log.workoutDayId]) {
+        dayLogs[log.workoutDayId] = log;
+      }
+    }
+    return { plan, resumeState: computeResumeState(store), insights, dayLogs } as T;
   }
 
   if (pathname === '/workouts/smart-insights' && method === 'GET') {
