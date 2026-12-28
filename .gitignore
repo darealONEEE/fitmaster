@@ -1,5 +1,6 @@
 node_modules/
 dist/
+.vercel
 *.tsbuildinfo
 server/.env
 server/.env.local
