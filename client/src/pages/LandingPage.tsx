@@ -143,25 +143,29 @@ export default function LandingPage() {
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
 
-            {user && !user.isGuest ? (
-              <Link to="/dashboard" className="btn-secondary hidden whitespace-nowrap sm:inline-flex">
-                Resume ({user.fullName.split(' ')[0]})
-              </Link>
+            {user ? (
+              <>
+                <Link to="/dashboard" className="btn-secondary hidden whitespace-nowrap sm:inline-flex">
+                  Dashboard ({user.fullName.split(' ')[0]})
+                </Link>
+                <Link to="/assessment" className="btn-primary whitespace-nowrap px-3.5 py-2 text-xs sm:px-4 sm:py-2.5 sm:text-sm">
+                  <span className="sm:hidden">Assessment</span>
+                  <span className="hidden sm:inline">Start Assessment</span>
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+              </>
             ) : (
               <>
-                <Link to="/auth" className="btn-ghost hidden whitespace-nowrap sm:inline-flex">
+                <Link to="/auth" className="btn-secondary whitespace-nowrap px-3 py-2 text-xs sm:px-4 sm:py-2.5 sm:text-sm">
                   Sign In
                 </Link>
-                <Link to="/dashboard" className="btn-secondary hidden whitespace-nowrap md:inline-flex">
-                  Open App
+                <Link to="/auth?mode=register" className="btn-primary whitespace-nowrap px-3.5 py-2 text-xs sm:px-4 sm:py-2.5 sm:text-sm">
+                  <span className="sm:hidden">Sign Up</span>
+                  <span className="hidden sm:inline">Create Account</span>
+                  <ArrowRight className="h-4 w-4" />
                 </Link>
               </>
             )}
-            <Link to="/assessment" className="btn-primary whitespace-nowrap px-3.5 py-2 text-xs sm:px-4 sm:py-2.5 sm:text-sm">
-              <span className="sm:hidden">Assessment</span>
-              <span className="hidden sm:inline">Start Assessment</span>
-              <ArrowRight className="h-4 w-4" />
-            </Link>
           </div>
         </div>
       </header>
@@ -188,13 +192,16 @@ export default function LandingPage() {
 
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 <Link
-                  to="/assessment"
+                  to={user ? '/assessment' : '/auth?mode=register'}
                   className="btn-primary px-6 py-3.5 text-sm sm:text-base"
                 >
-                  Build My Training Plan <ArrowRight className="h-4 w-4" />
+                  {user ? 'Build My Training Plan' : 'Create Free Account'} <ArrowRight className="h-4 w-4" />
                 </Link>
-                <Link to="/dashboard" className="btn-secondary px-5 py-3.5 text-sm sm:text-base">
-                  Explore Live Dashboard <ArrowUpRight className="h-4 w-4" />
+                <Link
+                  to={user ? '/dashboard' : '/auth'}
+                  className="btn-secondary px-5 py-3.5 text-sm sm:text-base"
+                >
+                  {user ? 'Open Dashboard' : 'Sign In'} <ArrowUpRight className="h-4 w-4" />
                 </Link>
                 {!isInstalled && (
                   <button
@@ -422,16 +429,16 @@ export default function LandingPage() {
           </div>
           <div className="flex flex-wrap gap-3 shrink-0">
             <Link
-              to="/assessment"
+              to={user ? '/assessment' : '/auth?mode=register'}
               className="inline-flex items-center gap-2 rounded-lg bg-white px-6 py-3 text-sm font-bold text-[#0D47A1] transition-colors hover:bg-[#E3F2FD]"
             >
-              Start Assessment <ArrowRight className="h-4 w-4" />
+              {user ? 'Start Assessment' : 'Create Free Account'} <ArrowRight className="h-4 w-4" />
             </Link>
             <Link
-              to="/dashboard"
+              to={user ? '/dashboard' : '/auth'}
               className="inline-flex items-center gap-2 rounded-lg border border-[#90CAF9]/50 px-5 py-3 text-sm font-semibold text-[#E3F2FD] transition-colors hover:bg-[#2196F3]/25"
             >
-              Open Dashboard
+              {user ? 'Open Dashboard' : 'Sign In'}
             </Link>
           </div>
         </div>

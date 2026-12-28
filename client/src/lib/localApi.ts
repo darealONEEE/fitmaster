@@ -72,11 +72,12 @@ function saveAccounts(accounts: AccountRecord[]): void {
 }
 
 function getActiveAccountId(): string {
-  return localStorage.getItem(ACTIVE_ACCOUNT_KEY) || GUEST_ID;
+  return localStorage.getItem(ACTIVE_ACCOUNT_KEY) || '';
 }
 
-function setActiveAccountId(id: string): void {
-  localStorage.setItem(ACTIVE_ACCOUNT_KEY, id);
+function setActiveAccountId(id: string | null): void {
+  if (id) localStorage.setItem(ACTIVE_ACCOUNT_KEY, id);
+  else localStorage.removeItem(ACTIVE_ACCOUNT_KEY);
 }
 
 interface WeightLogEntry {
@@ -1123,11 +1124,8 @@ export async function handleLocalApiRequest<T>(path: string, options: RequestIni
   }
 
   if (pathname === '/auth/logout' && method === 'POST') {
-    setActiveAccountId(GUEST_ID);
-    const guestStore = loadStore(GUEST_ID);
-    return {
-      user: { ...guestStore.user, resumeState: computeResumeState(guestStore) },
-    } as T;
+    setActiveAccountId(null);
+    return { ok: true, user: null } as T;
   }
 
   if (pathname === '/auth/password' && method === 'PUT') {
@@ -1147,6 +1145,10 @@ export async function handleLocalApiRequest<T>(path: string, options: RequestIni
 
   // ---- PROFILE & RESUME ----
   if (pathname === '/auth/me' || (pathname === '/profile' && method === 'GET')) {
+    const activeId = getActiveAccountId();
+    if (!activeId || activeId === GUEST_ID) {
+      throw new Error('Authentication required.');
+    }
     const resumeState = computeResumeState(store);
     return {
       user: { ...store.user, resumeState },

@@ -1,6 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { apiRequest, setToken } from '../lib/api';
-import { resetLocalStore } from '../lib/localApi';
+import { apiRequest, getToken, setToken } from '../lib/api';
 import { User } from '../types';
 
 export interface OtpRequestResponse {
@@ -32,7 +31,6 @@ interface AuthContextValue {
   verifyAndRegister: (payload: VerifyRegisterPayload) => Promise<User>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<User | null>;
-  resetDemoProfile: () => void;
   setUser: React.Dispatch<React.SetStateAction<User | null>>;
 }
 
@@ -43,10 +41,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   const refreshUser = async (): Promise<User | null> => {
+    const token = getToken();
+    if (!token || token === 'local_guest_user') {
+      setToken(null);
+      setUser(null);
+      setLoading(false);
+      return null;
+    }
+
     try {
       const data = await apiRequest<{ user: User }>('/profile');
+      if (!data?.user || data.user.isGuest) {
+        setToken(null);
+        setUser(null);
+        return null;
+      }
       setUser(data.user);
       return data.user;
+    } catch {
+      setToken(null);
+      setUser(null);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -103,14 +118,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
-    setToken(null);
-    const data = await apiRequest<{ user: User }>('/auth/logout', { method: 'POST' });
-    setUser(data.user);
-  };
-
-  const resetDemoProfile = () => {
-    const fresh = resetLocalStore();
-    setUser(fresh);
+    try {
+      await apiRequest('/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore network error on logout
+    } finally {
+      setToken(null);
+      setUser(null);
+    }
   };
 
   return (
@@ -124,7 +139,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         verifyAndRegister,
         logout,
         refreshUser,
-        resetDemoProfile,
         setUser,
       }}
     >

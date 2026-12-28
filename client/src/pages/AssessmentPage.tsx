@@ -42,7 +42,7 @@ export default function AssessmentPage() {
   const [error, setError] = useState<string | null>(null);
 
   // Step 1: Personal Info
-  const [fullName, setFullName] = useState(user?.fullName === 'Guest Athlete' ? '' : user?.fullName ?? '');
+  const [fullName, setFullName] = useState(user?.fullName ?? '');
   const [age, setAge] = useState(p?.age ?? 25);
   const [biologicalSex, setBiologicalSex] = useState<BiologicalSex>(p?.biologicalSex ?? 'MALE');
   const [genderIdentity, setGenderIdentity] = useState(p?.genderIdentity ?? '');
@@ -109,7 +109,7 @@ export default function AssessmentPage() {
       const res = await apiRequest<{ user: UserType }>('/profile', {
         method: 'PUT',
         body: JSON.stringify({
-          fullName: fullName.trim() || 'Guest Athlete',
+          fullName: fullName.trim() || user?.fullName || 'FitMaster Athlete',
           age: Number(age),
           biologicalSex,
           genderIdentity: genderIdentity.trim() || null,

@@ -162,14 +162,6 @@ export default function DashboardPage() {
               {resumeState.lastCompletedTitle
                 ? `Last completed: ${resumeState.lastCompletedTitle}${resumeState.lastCompletedAt ? ` (${new Date(resumeState.lastCompletedAt).toLocaleDateString()})` : ''}`
                 : 'Ready to start Day 1 of your current training cycle.'}
-              {user.isGuest && (
-                <>
-                  {' · '}
-                  <Link to="/auth?mode=register" className="font-semibold text-[#0D47A1] underline hover:text-[#2196F3] dark:text-[#90CAF9]">
-                    Save with a free account
-                  </Link>
-                </>
-              )}
             </p>
           </div>
           <Link

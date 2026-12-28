@@ -37,52 +37,70 @@ export async function apiRequest<T>(
     path.startsWith('/auth/login') ||
     path.startsWith('/auth/register') ||
     path.startsWith('/auth/request-otp') ||
-    path.startsWith('/auth/verify-register');
+    path.startsWith('/auth/verify-register') ||
+    path.startsWith('/auth/logout');
   const isPublicCatalog = method === 'GET' && path.startsWith('/exercises');
 
-  // Use live Express + Supabase backend when VITE_API_URL is configured, online,
-  // and either calling auth/catalog endpoints or authenticated with a real JWT.
-  const shouldUseRemote =
-    Boolean(REMOTE_API_BASE) &&
-    navigator.onLine &&
-    (isAuthEndpoint || isPublicCatalog || isRealBackendToken(token));
+  // When a live backend URL is configured, always enforce live authentication
+  if (REMOTE_API_BASE) {
+    if (isAuthEndpoint && !navigator.onLine) {
+      throw new ApiError('You are offline. Please connect to the internet to sign in or create an account.', 0);
+    }
 
-  if (shouldUseRemote) {
-    const isFormData = options.body instanceof FormData;
-    const headers: Record<string, string> = {
-      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-      ...(isRealBackendToken(token) ? { Authorization: `Bearer ${token}` } : {}),
-      ...(options.headers as Record<string, string> | undefined),
-    };
+    const shouldUseRemote =
+      navigator.onLine &&
+      (isAuthEndpoint || isPublicCatalog || isRealBackendToken(token));
 
-    try {
-      const res = await fetch(`${REMOTE_API_BASE}${path}`, {
-        ...options,
-        headers,
-      });
+    if (shouldUseRemote) {
+      const isFormData = options.body instanceof FormData;
+      const headers: Record<string, string> = {
+        ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+        ...(isRealBackendToken(token) ? { Authorization: `Bearer ${token}` } : {}),
+        ...(options.headers as Record<string, string> | undefined),
+      };
 
-      const text = await res.text();
-      let json: Record<string, unknown> = {};
-      if (text) {
-        try {
-          json = JSON.parse(text);
-        } catch {
-          json = { error: text };
+      try {
+        const res = await fetch(`${REMOTE_API_BASE}${path}`, {
+          ...options,
+          headers,
+        });
+
+        const text = await res.text();
+        let json: Record<string, unknown> = {};
+        if (text) {
+          try {
+            json = JSON.parse(text);
+          } catch {
+            json = { error: text };
+          }
+        }
+
+        if (!res.ok) {
+          if (res.status === 401 && !isAuthEndpoint) {
+            setToken(null);
+          }
+          const message =
+            typeof json.error === 'string'
+              ? json.error
+              : `Request failed with status ${res.status}`;
+          throw new ApiError(message, res.status, json.details);
+        }
+
+        return json as T;
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        if (isAuthEndpoint) {
+          throw new ApiError(
+            'Unable to reach the FitMaster server right now. Please try again in a few seconds.',
+            503
+          );
         }
       }
+    }
 
-      if (!res.ok) {
-        const message =
-          typeof json.error === 'string'
-            ? json.error
-            : `Request failed with status ${res.status}`;
-        throw new ApiError(message, res.status, json.details);
-      }
-
-      return json as T;
-    } catch (err) {
-      // Rethrow real HTTP validation/auth errors; fall back to local only on network outage
-      if (err instanceof ApiError) throw err;
+    // Never allow unauthenticated fallback to guest data when live backend is configured
+    if (!isRealBackendToken(token) && !isPublicCatalog) {
+      throw new ApiError('Please sign in to access FitMaster.', 401);
     }
   }
 

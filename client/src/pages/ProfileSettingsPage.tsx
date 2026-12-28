@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, CheckCircle2, ClipboardList, Moon, RefreshCw, RotateCcw, Save, Sun } from 'lucide-react';
+import { Check, CheckCircle2, ClipboardList, LogOut, Moon, RefreshCw, Save, Sun } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { apiRequest, ApiError } from '../lib/api';
@@ -17,7 +17,7 @@ import {
 } from '../types';
 
 export default function ProfileSettingsPage() {
-  const { user, setUser, resetDemoProfile } = useAuth();
+  const { user, setUser, logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const p = user?.profile;
 
@@ -99,11 +99,6 @@ export default function ProfileSettingsPage() {
     } finally {
       setSaving(false);
     }
-  };
-
-  const handleReset = () => {
-    resetDemoProfile();
-    setMessage('Profile, workout plan, and sample progress logs have been reset to defaults.');
   };
 
   return (
@@ -331,22 +326,20 @@ export default function ProfileSettingsPage() {
         </div>
       </div>
 
-      {/* Local Data & Assessment Controls */}
+      {/* Account & Assessment Controls */}
       <div className="card space-y-4 p-6">
         <h2 className="font-display text-lg font-bold text-[#0D47A1] dark:text-[#E3F2FD]">
-          Assessment &amp; Local Data
+          Account &amp; Guided Assessment
         </h2>
         <p className="text-sm text-slate-600 dark:text-[#AAC4F5]">
-          {user?.isGuest
-            ? 'You are currently in Guest Mode — your profile, workout plan, and logs save locally in this browser.'
-            : `Signed in as ${user?.fullName} (${user?.email}). Your profile, workouts, and progress stay saved under your account.`}
+          Signed in as <strong>{user?.fullName}</strong> ({user?.email}). Your profile, workouts, nutrition targets, and progress logs stay saved under your account.
         </p>
         <div className="flex flex-wrap gap-3">
           <Link to="/assessment" className="btn-secondary">
             <ClipboardList className="h-4 w-4" /> Retake Guided Assessment
           </Link>
-          <button type="button" onClick={handleReset} className="btn-secondary">
-            <RotateCcw className="h-4 w-4" /> Reset to Default Sample Data
+          <button type="button" onClick={() => logout()} className="btn-secondary">
+            <LogOut className="h-4 w-4" /> Sign Out
           </button>
         </div>
       </div>

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -40,6 +40,8 @@ export default function AuthPage() {
 
   const { login, requestRegistrationOtp, verifyAndRegister } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const redirectAfterAuth = (location.state as { from?: string } | null)?.from || '/dashboard';
 
   useEffect(() => {
     setMode(searchParams.get('mode') === 'register' ? 'register' : 'login');
@@ -94,10 +96,11 @@ export default function AuthPage() {
       ...(accessToken ? { supabaseAccessToken: accessToken } : {}),
       ...(tokenHash ? { tokenHash } : {}),
     })
-      .then(() => {
+      .then((createdUser) => {
         sessionStorage.removeItem(PENDING_SIGNUP_KEY);
-        window.history.replaceState({}, document.title, '/dashboard');
-        navigate('/dashboard', { replace: true });
+        const dest = createdUser.profile?.assessmentCompleted ? '/dashboard' : '/assessment';
+        window.history.replaceState({}, document.title, dest);
+        navigate(dest, { replace: true });
       })
       .catch((err) => {
         setStep('verify');
@@ -121,8 +124,9 @@ export default function AuthPage() {
 
     try {
       if (mode === 'login') {
-        await login(email, password);
-        navigate('/dashboard');
+        const loggedInUser = await login(email, password);
+        const dest = loggedInUser.profile?.assessmentCompleted ? redirectAfterAuth : '/assessment';
+        navigate(dest, { replace: true });
         return;
       }
 
@@ -141,14 +145,16 @@ export default function AuthPage() {
       }
 
       // Registration Step 2: Verify code with Supabase and create account
-      await verifyAndRegister({
+      const createdUser = await verifyAndRegister({
         fullName,
         email,
         password,
         code: otpCode.trim(),
       });
       sessionStorage.removeItem(PENDING_SIGNUP_KEY);
-      navigate('/dashboard');
+      navigate(createdUser.profile?.assessmentCompleted ? '/dashboard' : '/assessment', {
+        replace: true,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to complete request.');
     } finally {
@@ -166,19 +172,6 @@ export default function AuthPage() {
       setInfoMsg(res.message);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not resend verification email.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleDemoLogin = async () => {
-    setError(null);
-    setSubmitting(true);
-    try {
-      await login('alex@fitmaster.app', 'FitMaster123!');
-      navigate('/dashboard');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo account unavailable.');
     } finally {
       setSubmitting(false);
     }
@@ -215,7 +208,7 @@ export default function AuthPage() {
         </div>
 
         <p className="font-mono text-xs text-[#AAC4F5]">
-          DEMO ACCOUNT: alex@fitmaster.app / FitMaster123!
+          VERIFIED CLOUD ACCOUNTS · SUPABASE + RENDER
         </p>
       </div>
 
@@ -228,9 +221,9 @@ export default function AuthPage() {
           <Link to="/" className="font-semibold text-[#0D47A1] hover:text-[#2196F3] dark:text-[#90CAF9]">
             ← Back to Home
           </Link>
-          <Link to="/dashboard" className="font-semibold text-[#0D47A1] hover:text-[#2196F3] dark:text-[#90CAF9]">
-            Continue as Guest →
-          </Link>
+          <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#2196F3] dark:text-[#90CAF9]">
+            Account Required
+          </span>
         </div>
 
         <div className="card w-full max-w-md p-7 sm:p-9">
@@ -413,20 +406,6 @@ export default function AuthPage() {
               </>
             )}
           </form>
-
-          <div className="mt-6 border-t border-[#E3F2FD] pt-5 dark:border-[#0D47A1]/50">
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={handleDemoLogin}
-              className="btn-secondary w-full"
-            >
-              Sign In as Demo Athlete (Alex Rivera)
-            </button>
-            <p className="mt-2 text-center text-[11px] text-slate-500 dark:text-[#AAC4F5]/75">
-              Pre-loaded with Day 1 completed so you can test Resume Tracking immediately
-            </p>
-          </div>
         </div>
       </div>
     </div>

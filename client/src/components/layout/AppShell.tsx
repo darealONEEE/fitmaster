@@ -8,7 +8,6 @@ import {
   Dumbbell,
   LayoutDashboard,
   Library,
-  LogIn,
   LogOut,
   Menu,
   Moon,
@@ -102,7 +101,7 @@ export default function AppShell() {
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-[#0D47A1] dark:text-[#E3F2FD]">{user?.fullName}</p>
               <p className="truncate font-mono text-[10px] text-[#2196F3] dark:text-[#90CAF9]">
-                {user?.isGuest ? 'Guest Mode' : 'Saved Account'} · {formatLevelLabel(user?.profile?.experienceLevel)}
+                {formatLevelLabel(user?.profile?.experienceLevel)}
               </p>
             </div>
             <button
@@ -132,23 +131,13 @@ export default function AppShell() {
             </button>
           )}
 
-          {user?.isGuest ? (
-            <Link
-              to="/auth?mode=register"
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0D47A1] py-2 text-xs font-semibold text-white transition-colors hover:bg-[#2196F3] dark:bg-[#2196F3]"
-            >
-              <LogIn className="h-3.5 w-3.5" />
-              Save Account / Sign In
-            </Link>
-          ) : (
-            <button
-              onClick={() => logout()}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#AAC4F5]/70 py-2 text-xs font-semibold text-slate-600 transition-colors hover:border-[#0D47A1] hover:bg-[#E3F2FD] hover:text-[#0D47A1] dark:border-[#0D47A1]/60 dark:text-[#AAC4F5]"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Switch / Sign Out
-            </button>
-          )}
+          <button
+            onClick={() => logout()}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#AAC4F5]/70 py-2 text-xs font-semibold text-slate-600 transition-colors hover:border-[#0D47A1] hover:bg-[#E3F2FD] hover:text-[#0D47A1] dark:border-[#0D47A1]/60 dark:text-[#AAC4F5]"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Sign Out
+          </button>
         </div>
       </aside>
 
@@ -253,27 +242,16 @@ export default function AppShell() {
                 </button>
               )}
 
-              {user?.isGuest ? (
-                <Link
-                  to="/auth?mode=register"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0D47A1] py-2 text-xs font-semibold text-white dark:bg-[#2196F3]"
-                >
-                  <LogIn className="h-3.5 w-3.5" />
-                  Save Account / Sign In
-                </Link>
-              ) : (
-                <button
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    logout();
-                  }}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#AAC4F5] py-2 text-xs font-semibold text-[#0D47A1] dark:border-[#0D47A1]/60 dark:text-[#AAC4F5]"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  Switch / Sign Out
-                </button>
-              )}
+              <button
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  logout();
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#AAC4F5] py-2 text-xs font-semibold text-[#0D47A1] dark:border-[#0D47A1]/60 dark:text-[#AAC4F5]"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign Out
+              </button>
             </div>
           </div>
         </div>
