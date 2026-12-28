@@ -21,7 +21,9 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { formatLevelLabel } from '../../types';
+import { usePwaInstall } from '../../lib/pwaInstall';
 import BrandLogo from '../ui/BrandLogo';
+import InstallPwaModal from '../pwa/InstallPwaModal';
 
 const NAV_ITEMS = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -41,39 +43,31 @@ const MOBILE_BOTTOM_NAV = [
   { to: '/progress', label: 'Progress', icon: TrendingUp },
 ];
 
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
-
 export default function AppShell() {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { canPromptNatively, isInstalled, triggerNativeInstall } = usePwaInstall();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isOffline, setIsOffline] = useState<boolean>(!navigator.onLine);
-  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [showInstallModal, setShowInstallModal] = useState(false);
 
   useEffect(() => {
     const onOnline = () => setIsOffline(false);
     const onOffline = () => setIsOffline(true);
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setInstallPrompt(e as BeforeInstallPromptEvent);
-    };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
     };
   }, []);
 
-  const handleInstallPwa = async () => {
-    if (!installPrompt) return;
-    await installPrompt.prompt();
-    setInstallPrompt(null);
+  const handleDownloadAppClick = async () => {
+    if (canPromptNatively) {
+      const outcome = await triggerNativeInstall();
+      if (outcome !== 'unavailable') return;
+    }
+    setShowInstallModal(true);
   };
 
   return (
@@ -128,13 +122,13 @@ export default function AppShell() {
             Fitness Assessment
           </Link>
 
-          {installPrompt && (
+          {!isInstalled && (
             <button
-              onClick={handleInstallPwa}
+              onClick={handleDownloadAppClick}
               className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#2196F3] bg-[#E3F2FD] py-2 text-xs font-semibold text-[#0D47A1] transition-colors hover:bg-[#90CAF9]/40 dark:bg-[#0D47A1]/40 dark:text-[#E3F2FD]"
             >
               <Download className="h-3.5 w-3.5" />
-              Install Mobile App (PWA)
+              Download App (PWA)
             </button>
           )}
 
@@ -163,7 +157,17 @@ export default function AppShell() {
         <Link to="/" className="flex items-center">
           <BrandLogo size="sm" />
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          {!isInstalled && (
+            <button
+              onClick={handleDownloadAppClick}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#2196F3] bg-[#E3F2FD] px-2.5 py-1.5 text-xs font-bold text-[#0D47A1] dark:bg-[#0D47A1]/40 dark:text-[#E3F2FD]"
+              title="Download FitMaster App"
+            >
+              <Download className="h-3.5 w-3.5 text-[#2196F3]" />
+              <span>App</span>
+            </button>
+          )}
           <button
             onClick={toggleTheme}
             className="rounded-lg p-2 text-[#0D47A1] dark:text-[#90CAF9]"
@@ -233,16 +237,16 @@ export default function AppShell() {
                 Fitness Assessment
               </Link>
 
-              {installPrompt && (
+              {!isInstalled && (
                 <button
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    handleInstallPwa();
+                    handleDownloadAppClick();
                   }}
                   className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#2196F3] bg-[#E3F2FD] py-2 text-xs font-semibold text-[#0D47A1] dark:bg-[#0D47A1]/40 dark:text-[#E3F2FD]"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Install Mobile App (PWA)
+                  Download App (PWA)
                 </button>
               )}
 
@@ -302,6 +306,8 @@ export default function AppShell() {
           </NavLink>
         ))}
       </nav>
+
+      {showInstallModal && <InstallPwaModal onClose={() => setShowInstallModal(false)} />}
     </div>
   );
 }

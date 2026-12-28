@@ -4,12 +4,15 @@ import {
   ArrowRight,
   ArrowUpRight,
   Check,
+  Download,
   Moon,
   Sun,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { usePwaInstall } from '../lib/pwaInstall';
 import BrandLogo from '../components/ui/BrandLogo';
+import InstallPwaModal from '../components/pwa/InstallPwaModal';
 
 const PREVIEW_TABS = {
   upper: {
@@ -87,7 +90,17 @@ const SPLIT_MATRIX = [
 export default function LandingPage() {
   const { user } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { canPromptNatively, isInstalled, triggerNativeInstall } = usePwaInstall();
   const [activeTab, setActiveTab] = useState<keyof typeof PREVIEW_TABS>('upper');
+  const [showInstallModal, setShowInstallModal] = useState(false);
+
+  const handleDownloadApp = async () => {
+    if (canPromptNatively) {
+      const outcome = await triggerNativeInstall();
+      if (outcome !== 'unavailable') return;
+    }
+    setShowInstallModal(true);
+  };
 
   const currentTab = PREVIEW_TABS[activeTab];
 
@@ -109,6 +122,18 @@ export default function LandingPage() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
+            {!isInstalled && (
+              <button
+                type="button"
+                onClick={handleDownloadApp}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#2196F3] bg-[#E3F2FD] px-2.5 py-2 text-xs font-bold text-[#0D47A1] transition-colors hover:bg-[#90CAF9]/40 dark:bg-[#0D47A1]/40 dark:text-[#E3F2FD]"
+                title="Download FitMaster App (PWA)"
+              >
+                <Download className="h-3.5 w-3.5 text-[#2196F3]" />
+                <span className="hidden sm:inline">Download App</span>
+                <span className="sm:hidden">App</span>
+              </button>
+            )}
             <button
               onClick={toggleTheme}
               className="rounded-lg border border-[#AAC4F5] bg-white p-2 text-[#0D47A1] hover:bg-[#E3F2FD] dark:border-[#0D47A1]/60 dark:bg-[#0B1B36] dark:text-[#90CAF9]"
@@ -171,6 +196,16 @@ export default function LandingPage() {
                 <Link to="/dashboard" className="btn-secondary px-5 py-3.5 text-sm sm:text-base">
                   Explore Live Dashboard <ArrowUpRight className="h-4 w-4" />
                 </Link>
+                {!isInstalled && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadApp}
+                    className="inline-flex items-center gap-2 rounded-xl border border-[#2196F3] bg-white px-4 py-3.5 text-sm font-bold text-[#0D47A1] transition-colors hover:bg-[#E3F2FD] dark:bg-[#0B1B36] dark:text-[#E3F2FD] dark:hover:bg-[#0D47A1]/40"
+                  >
+                    <Download className="h-4 w-4 text-[#2196F3]" />
+                    Download App
+                  </button>
+                )}
               </div>
 
               {/* Structured Metrics Strip */}
@@ -405,6 +440,8 @@ export default function LandingPage() {
       <footer className="border-t border-[#AAC4F5]/60 bg-white py-6 text-center text-xs text-[#0D47A1]/70 dark:border-[#0D47A1]/50 dark:bg-[#071426] dark:text-[#AAC4F5]/75">
         <p>© {new Date().getFullYear()} FitMaster Coaching Platform — Educational fitness and nutrition guidance.</p>
       </footer>
+
+      {showInstallModal && <InstallPwaModal onClose={() => setShowInstallModal(false)} />}
     </div>
   );
 }
