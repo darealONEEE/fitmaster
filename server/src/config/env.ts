@@ -12,6 +12,7 @@ export const env = {
   usdaApiKey: process.env.USDA_API_KEY || 'DEMO_KEY',
   usdaApiBaseUrl: (process.env.USDA_API_BASE_URL || 'https://api.nal.usda.gov/fdc/v1').replace(/\/$/, ''),
   supabaseUrl: (process.env.SUPABASE_URL || '').replace(/\/$/, ''),
+  supabasePublishableKey: process.env.SUPABASE_PUBLISHABLE_KEY || '',
   supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
   supabaseStorageBucket: process.env.SUPABASE_STORAGE_BUCKET || 'progress-photos',
 };

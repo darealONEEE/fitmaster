@@ -13,6 +13,8 @@ services:
         value: production
       - key: SUPABASE_URL
         value: https://phgmrbddflumucsztphm.supabase.co
+      - key: SUPABASE_PUBLISHABLE_KEY
+        value: sb_publishable_6WO541u2AMZKr3gQIzSWnA_18aWTdqZ
       - key: SUPABASE_STORAGE_BUCKET
         value: progress-photos
       - key: WGER_API_BASE_URL

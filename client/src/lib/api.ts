@@ -33,7 +33,11 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const token = getToken();
   const method = (options.method || 'GET').toUpperCase();
-  const isAuthEndpoint = path.startsWith('/auth/login') || path.startsWith('/auth/register');
+  const isAuthEndpoint =
+    path.startsWith('/auth/login') ||
+    path.startsWith('/auth/register') ||
+    path.startsWith('/auth/request-otp') ||
+    path.startsWith('/auth/verify-register');
   const isPublicCatalog = method === 'GET' && path.startsWith('/exercises');
 
   // Use live Express + Supabase backend when VITE_API_URL is configured, online,

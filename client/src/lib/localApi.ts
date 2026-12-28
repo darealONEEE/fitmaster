@@ -1009,7 +1009,50 @@ export async function handleLocalApiRequest<T>(path: string, options: RequestIni
     }
   }
 
-  // ---- ACCOUNTS (REGISTER / LOGIN / LOGOUT / PASSWORD) ----
+  // ---- ACCOUNTS (REGISTER / OTP VERIFICATION / LOGIN / LOGOUT / PASSWORD) ----
+  if (pathname === '/auth/request-otp' && method === 'POST') {
+    const fullName = String(body.fullName || '').trim();
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+
+    if (fullName.length < 2) throw new Error('Full name must be at least 2 characters.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Please enter a valid email address.');
+    if (password.length < 6) throw new Error('Password must be at least 6 characters.');
+
+    const accounts = loadAccounts();
+    if (accounts.some((a) => a.email === email)) {
+      throw new Error('An account with this email already exists. Please sign in instead.');
+    }
+
+    const demoCode = String(Math.floor(100000 + Math.random() * 900000));
+    sessionStorage.setItem(`fitmaster_offline_otp_${email}`, demoCode);
+    return {
+      ok: true,
+      email,
+      mode: 'offline_demo',
+      message: `Offline preview mode (no live backend connected). Use code ${demoCode} to test verification locally.`,
+    } as T;
+  }
+
+  if (pathname === '/auth/verify-register' && method === 'POST') {
+    const email = String(body.email || '').trim().toLowerCase();
+    const code = String(body.code || '').trim();
+    const expected = sessionStorage.getItem(`fitmaster_offline_otp_${email}`);
+    if (!expected || code !== expected) {
+      throw new Error('Invalid verification code. Please check the code and try again.');
+    }
+    sessionStorage.removeItem(`fitmaster_offline_otp_${email}`);
+    // Delegate to the local register logic below
+    return handleLocalApiRequest<T>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        fullName: body.fullName,
+        email,
+        password: body.password,
+      }),
+    });
+  }
+
   if (pathname === '/auth/register' && method === 'POST') {
     const fullName = String(body.fullName || '').trim();
     const email = String(body.email || '').trim().toLowerCase();
