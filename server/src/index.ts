@@ -20,6 +20,16 @@ import dashboardRoutes from './routes/dashboard';
 const app = express();
 app.set('trust proxy', 1);
 
+const INSTANCE_ID =
+  process.env.RENDER_INSTANCE_ID ||
+  process.env.HOSTNAME ||
+  `fitmaster-${process.pid}`;
+
+app.use((_req, res, next) => {
+  res.setHeader('X-FitMaster-Instance', INSTANCE_ID);
+  next();
+});
+
 const allowedOrigins = env.clientUrl
   .split(',')
   .map((o) => o.trim())
@@ -70,12 +80,20 @@ app.get('/api/health', async (_req, res) => {
     await prisma.$queryRaw`SELECT 1`;
     res.json({
       status: 'ok',
+      ready: true,
+      instance: INSTANCE_ID,
       service: 'fitmaster-api',
       database: 'connected',
       storage: env.supabaseUrl && env.supabaseServiceRoleKey ? 'supabase' : 'local',
     });
   } catch {
-    res.status(503).json({ status: 'degraded', service: 'fitmaster-api', database: 'disconnected' });
+    res.status(503).json({
+      status: 'degraded',
+      ready: false,
+      instance: INSTANCE_ID,
+      service: 'fitmaster-api',
+      database: 'disconnected',
+    });
   }
 });
 

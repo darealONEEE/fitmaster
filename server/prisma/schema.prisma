@@ -148,6 +148,8 @@ model Exercise {
   @@index([primaryMuscle])
   @@index([category])
   @@index([difficulty])
+  @@index([name])
+  @@index([source, isCompound, name])
 }
 
 model WorkoutPlan {
@@ -174,6 +176,7 @@ model WorkoutPlan {
   workoutLogs         WorkoutLog[]
 
   @@index([userId, isActive])
+  @@index([userId, isActive, createdAt(sort: Desc)])
 }
 
 model WorkoutDay {
@@ -237,6 +240,7 @@ model WorkoutLog {
   exerciseLogs    ExerciseLog[]
 
   @@index([userId, completedAt])
+  @@index([userId, workoutDayId, completedAt(sort: Desc)])
 }
 
 model ExerciseLog {
@@ -275,6 +279,8 @@ model PersonalRecord {
   notes        String?
 
   @@index([userId, exerciseName])
+  @@index([userId, achievedAt(sort: Desc)])
+  @@index([userId, recordType, exerciseName])
 }
 
 model WeightLog {

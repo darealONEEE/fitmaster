@@ -1,5 +1,6 @@
 import { Exercise, ExperienceLevel, FitnessProfile, SplitType } from '@prisma/client';
 import { prisma } from '../lib/prisma';
+import { getCachedAllExercises } from '../lib/cache';
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
@@ -511,7 +512,7 @@ export async function generatePersonalizedWorkoutPlan(
   }
 
   const [allExercises, completedLogCount] = await Promise.all([
-    prisma.exercise.findMany(),
+    getCachedAllExercises(),
     prisma.workoutLog.count({ where: { userId } }),
   ]);
   if (allExercises.length === 0) {
@@ -668,7 +669,7 @@ export async function getExerciseAlternatives(exerciseId: string, userId: string
   const [target, profile, all] = await Promise.all([
     prisma.exercise.findUnique({ where: { id: exerciseId } }),
     prisma.fitnessProfile.findUnique({ where: { userId } }),
-    prisma.exercise.findMany(),
+    getCachedAllExercises(),
   ]);
 
   if (!target) return [];

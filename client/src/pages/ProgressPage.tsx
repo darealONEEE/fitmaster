@@ -136,20 +136,52 @@ export default function ProgressPage() {
   const handleLogWeight = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!weightKg) return;
+    const parsedWeight = Number(weightKg);
+    const parsedBf = bodyFat ? Number(bodyFat) : null;
+    const trimmedNotes = weightNotes.trim() || null;
+    const prevData = data;
+
     setSavingWeight(true);
+    setWeightKg('');
+    setBodyFat('');
+    setWeightNotes('');
+
+    // Optimistic UI: plot the new weigh-in immediately and reconcile with server
+    if (data) {
+      const optimisticEntry = {
+        id: `optimistic-${Date.now()}`,
+        weightKg: parsedWeight,
+        bodyFatPercent: parsedBf,
+        loggedAt: new Date().toISOString(),
+        notes: trimmedNotes,
+      };
+      const startWeight = data.overview.startingWeightKg ?? parsedWeight;
+      setData({
+        ...data,
+        overview: {
+          ...data.overview,
+          currentWeightKg: parsedWeight,
+          weightDeltaKg: Math.round((parsedWeight - startWeight) * 10) / 10,
+        },
+        weightLogs: [...data.weightLogs, optimisticEntry],
+      });
+    }
+
     try {
       await apiRequest('/progress/weight', {
         method: 'POST',
         body: JSON.stringify({
-          weightKg: Number(weightKg),
-          bodyFatPercent: bodyFat ? Number(bodyFat) : null,
-          notes: weightNotes.trim() || null,
+          weightKg: parsedWeight,
+          bodyFatPercent: parsedBf,
+          notes: trimmedNotes,
         }),
       });
-      setWeightKg('');
-      setBodyFat('');
-      setWeightNotes('');
       await loadProgress();
+    } catch {
+      setData(prevData);
+      setWeightKg(String(parsedWeight));
+      if (parsedBf !== null) setBodyFat(String(parsedBf));
+      if (trimmedNotes) setWeightNotes(trimmedNotes);
     } finally {
       setSavingWeight(false);
     }
@@ -204,8 +236,21 @@ export default function ProgressPage() {
   };
 
   const deletePhoto = async (id: string) => {
-    await apiRequest(`/progress/photos/${id}`, { method: 'DELETE' });
-    await loadProgress();
+    const prevData = data;
+    setPhotoError(null);
+    // Optimistic UI removal with automatic rollback if server fails
+    if (data) {
+      setData({
+        ...data,
+        progressPhotos: data.progressPhotos.filter((p) => p.id !== id),
+      });
+    }
+    try {
+      await apiRequest(`/progress/photos/${id}`, { method: 'DELETE' });
+    } catch (err) {
+      setData(prevData);
+      setPhotoError(err instanceof Error ? err.message : 'Could not delete photo — restored.');
+    }
   };
 
   if (loading) {

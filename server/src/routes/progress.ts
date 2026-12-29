@@ -314,41 +314,68 @@ router.post('/workouts', async (req: AuthenticatedRequest, res: Response, next: 
       });
     }
 
-    // Check and upsert Personal Records (MAX_WEIGHT, deduplicated per exerciseName)
-    const newRecords = [];
+    // Batched Personal Record detection (eliminates N+1 per-exercise queries)
+    const bestByExercise = new Map<string, (typeof workoutLog.exerciseLogs)[number]>();
     for (const ex of workoutLog.exerciseLogs) {
       if (ex.topWeightKg <= 0) continue;
-      const existingBest = await prisma.personalRecord.findFirst({
+      const prev = bestByExercise.get(ex.exerciseName);
+      if (!prev || ex.topWeightKg > prev.topWeightKg) {
+        bestByExercise.set(ex.exerciseName, ex);
+      }
+    }
+
+    const candidateNames = Array.from(bestByExercise.keys());
+    const newRecords = [];
+
+    if (candidateNames.length > 0) {
+      const existingRecords = await prisma.personalRecord.findMany({
         where: {
           userId,
-          exerciseName: ex.exerciseName,
           recordType: RecordType.MAX_WEIGHT,
+          exerciseName: { in: candidateNames },
         },
         orderBy: { value: 'desc' },
       });
 
-      if (!existingBest || ex.topWeightKg > existingBest.value) {
-        const pr = existingBest
-          ? await prisma.personalRecord.update({
-              where: { id: existingBest.id },
-              data: {
-                value: ex.topWeightKg,
-                achievedAt: new Date(),
-                notes: `Achieved during ${data.workoutTitle} (est. 1RM: ${ex.estimated1RmKg} kg)`,
-              },
-            })
-          : await prisma.personalRecord.create({
-              data: {
-                userId,
-                exerciseId: ex.exerciseId,
-                exerciseName: ex.exerciseName,
-                recordType: RecordType.MAX_WEIGHT,
-                value: ex.topWeightKg,
-                unit: 'kg',
-                notes: `Achieved during ${data.workoutTitle} (est. 1RM: ${ex.estimated1RmKg} kg)`,
-              },
-            });
-        newRecords.push(pr);
+      const existingBestMap = new Map<string, (typeof existingRecords)[number]>();
+      for (const rec of existingRecords) {
+        if (!existingBestMap.has(rec.exerciseName)) {
+          existingBestMap.set(rec.exerciseName, rec);
+        }
+      }
+
+      const prOps = [];
+      for (const [exerciseName, ex] of bestByExercise.entries()) {
+        const existingBest = existingBestMap.get(exerciseName);
+        if (!existingBest || ex.topWeightKg > existingBest.value) {
+          prOps.push(
+            existingBest
+              ? prisma.personalRecord.update({
+                  where: { id: existingBest.id },
+                  data: {
+                    value: ex.topWeightKg,
+                    achievedAt: new Date(),
+                    notes: `Achieved during ${data.workoutTitle} (est. 1RM: ${ex.estimated1RmKg} kg)`,
+                  },
+                })
+              : prisma.personalRecord.create({
+                  data: {
+                    userId,
+                    exerciseId: ex.exerciseId,
+                    exerciseName: ex.exerciseName,
+                    recordType: RecordType.MAX_WEIGHT,
+                    value: ex.topWeightKg,
+                    unit: 'kg',
+                    notes: `Achieved during ${data.workoutTitle} (est. 1RM: ${ex.estimated1RmKg} kg)`,
+                  },
+                })
+          );
+        }
+      }
+
+      if (prOps.length > 0) {
+        const createdOrUpdated = await prisma.$transaction(prOps);
+        newRecords.push(...createdOrUpdated);
       }
     }
 

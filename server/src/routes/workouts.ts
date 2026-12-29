@@ -2,6 +2,7 @@ import { Router, Response, NextFunction } from 'express';
 import { SplitType, WorkoutDayStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
+import { getCachedAllExercises, invalidateExerciseCatalogCache } from '../lib/cache';
 import { authenticate, AuthenticatedRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { generatePersonalizedWorkoutPlan, getExerciseAlternatives } from '../services/workoutEngine';
@@ -113,7 +114,7 @@ router.get('/active', async (req: AuthenticatedRequest, res: Response, next: Nex
         take: 40,
         include: { exerciseLogs: true },
       }),
-      prisma.exercise.findMany(),
+      getCachedAllExercises(),
     ]);
 
     const resumeState = computeResumeState(
@@ -159,7 +160,7 @@ router.get('/smart-insights', async (req: AuthenticatedRequest, res: Response, n
         take: 40,
         include: { exerciseLogs: true },
       }),
-      prisma.exercise.findMany(),
+      getCachedAllExercises(),
     ]);
 
     const insights = computeSmartInsights(
@@ -563,6 +564,7 @@ router.post('/days/:dayId/exercises', async (req: AuthenticatedRequest, res: Res
             `https://www.youtube.com/results?search_query=${encodeURIComponent(c.name + ' proper form')}`,
         },
       });
+      invalidateExerciseCatalogCache();
     }
 
     if (!ex) throw new AppError('Exercise not found.', 404);

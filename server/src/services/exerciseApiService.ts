@@ -1,6 +1,7 @@
 import { Exercise, ExperienceLevel } from '@prisma/client';
 import { env } from '../config/env';
 import { prisma } from '../lib/prisma';
+import { invalidateExerciseCatalogCache } from '../lib/cache';
 
 interface CacheEntry<T> {
   data: T;
@@ -226,6 +227,7 @@ export async function syncExercisesFromWger(limit = 30): Promise<{
     }
 
     setCached(cacheKey, { synced });
+    if (synced > 0) invalidateExerciseCatalogCache();
     return {
       synced,
       status: 'live',

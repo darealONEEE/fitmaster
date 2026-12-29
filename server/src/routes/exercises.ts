@@ -2,6 +2,7 @@ import { Router, Response, NextFunction } from 'express';
 import { ExperienceLevel } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
+import { getCachedExerciseFilters, invalidateExerciseCatalogCache } from '../lib/cache';
 import { authenticate, AuthenticatedRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { queryExercises, syncExercisesFromWger } from '../services/exerciseApiService';
@@ -66,6 +67,9 @@ router.get('/', async (req, res: Response, next: NextFunction) => {
       limit,
     });
 
+    if (!includeExternal) {
+      res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    }
     res.json(result);
   } catch (err) {
     next(err);
@@ -100,23 +104,12 @@ router.get('/demo', async (req, res: Response, next: NextFunction) => {
   }
 });
 
-// Metadata facets for filters
+// Metadata facets for filters (served from invalidated 10-min cache)
 router.get('/meta/filters', async (_req, res: Response, next: NextFunction) => {
   try {
-    const exercises = await prisma.exercise.findMany({
-      select: { primaryMuscle: true, category: true, equipment: true },
-    });
-
-    const muscles = Array.from(new Set(exercises.map((e) => e.primaryMuscle))).sort();
-    const categories = Array.from(new Set(exercises.map((e) => e.category))).sort();
-    const equipment = Array.from(new Set(exercises.flatMap((e) => e.equipment))).sort();
-
-    res.json({
-      muscles,
-      categories,
-      equipment,
-      difficulties: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
-    });
+    const filters = await getCachedExerciseFilters();
+    res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    res.json(filters);
   } catch (err) {
     next(err);
   }
@@ -173,6 +166,7 @@ router.post('/', authenticate, async (req: AuthenticatedRequest, res: Response, 
       },
     });
 
+    invalidateExerciseCatalogCache();
     res.status(201).json({ exercise });
   } catch (err) {
     next(err);
@@ -183,6 +177,7 @@ router.post('/', authenticate, async (req: AuthenticatedRequest, res: Response, 
 router.post('/sync', authenticate, async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const result = await syncExercisesFromWger(30);
+    if (result.synced > 0) invalidateExerciseCatalogCache();
     res.json(result);
   } catch (err) {
     next(err);

@@ -253,14 +253,37 @@ export default function WorkoutPlanPage() {
   };
 
   const saveEdit = async () => {
-    if (!editingItem) return;
-    await apiRequest(`/workouts/day-exercises/${editingItem.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ sets: Number(editSets), reps: editReps, restSeconds: Number(editRest) }),
-    });
+    if (!editingItem || !plan) return;
+    const targetItem = editingItem;
+    const nextSets = Number(editSets);
+    const nextReps = editReps;
+    const nextRest = Number(editRest);
+    const prevPlan = plan;
+
+    // Optimistic UI update: reflect changes immediately, roll back if server fails
     setEditingItem(null);
-    await fetchActivePlan();
+    setPlan({
+      ...plan,
+      days: plan.days.map((d) => ({
+        ...d,
+        exercises: d.exercises.map((ex) =>
+          ex.id === targetItem.id
+            ? { ...ex, sets: nextSets, reps: nextReps, restSeconds: nextRest }
+            : ex
+        ),
+      })),
+    });
     showToast('Updated exercise prescription.');
+
+    try {
+      await apiRequest(`/workouts/day-exercises/${targetItem.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ sets: nextSets, reps: nextReps, restSeconds: nextRest }),
+      });
+    } catch (err) {
+      setPlan(prevPlan);
+      showToast(err instanceof Error ? err.message : 'Could not update exercise — reverted.');
+    }
   };
 
   const openSwapModal = async (item: WorkoutDayExercise) => {
@@ -275,20 +298,61 @@ export default function WorkoutPlanPage() {
   };
 
   const confirmSwap = async (newExerciseId: string) => {
-    if (!swapItem) return;
-    await apiRequest(`/workouts/day-exercises/${swapItem.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ exerciseId: newExerciseId }),
-    });
+    if (!swapItem || !plan) return;
+    const targetSwap = swapItem;
+    const replacement = alternatives.find((a) => a.id === newExerciseId);
+    const prevPlan = plan;
+
     setSwapItem(null);
-    await fetchActivePlan();
+    if (replacement) {
+      setPlan({
+        ...plan,
+        days: plan.days.map((d) => ({
+          ...d,
+          exercises: d.exercises.map((ex) =>
+            ex.id === targetSwap.id
+              ? { ...ex, exerciseId: replacement.id, exercise: replacement }
+              : ex
+          ),
+        })),
+      });
+    }
     showToast('Exercise swapped cleanly in your plan.');
+
+    try {
+      await apiRequest(`/workouts/day-exercises/${targetSwap.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ exerciseId: newExerciseId }),
+      });
+      if (!replacement) {
+        await fetchActivePlan(true);
+      }
+    } catch (err) {
+      setPlan(prevPlan);
+      showToast(err instanceof Error ? err.message : 'Could not swap exercise — reverted.');
+    }
   };
 
   const removeExercise = async (itemId: string) => {
-    await apiRequest(`/workouts/day-exercises/${itemId}`, { method: 'DELETE' });
-    await fetchActivePlan();
+    if (!plan) return;
+    const prevPlan = plan;
+
+    // Optimistic UI removal with instant rollback on error
+    setPlan({
+      ...plan,
+      days: plan.days.map((d) => ({
+        ...d,
+        exercises: d.exercises.filter((ex) => ex.id !== itemId),
+      })),
+    });
     showToast('Removed exercise from day.');
+
+    try {
+      await apiRequest(`/workouts/day-exercises/${itemId}`, { method: 'DELETE' });
+    } catch (err) {
+      setPlan(prevPlan);
+      showToast(err instanceof Error ? err.message : 'Could not remove exercise — reverted.');
+    }
   };
 
   const openAddModal = (day: WorkoutDay) => {
