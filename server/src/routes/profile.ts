@@ -25,7 +25,7 @@ const profileSchema = z.object({
   primaryGoal: z.string().min(2).max(60),
   secondaryGoals: z.array(z.string()).default([]),
   gymDaysPerWeek: z.number().int().min(2).max(7),
-  preferredDurationMin: z.number().int().min(20).max(150),
+  preferredDurationMin: z.number().int().min(20).max(240),
   availableEquipment: z.array(z.string()).min(1, 'Select at least one equipment option'),
   targetMuscleGroups: z.array(z.string()).default([]),
   workoutPreferences: z.array(z.string()).default([]),
@@ -92,7 +92,7 @@ router.put('/', authenticate, async (req: AuthenticatedRequest, res: Response, n
       },
     });
 
-    // Seed an initial weight log, or append a new entry when weight changes in Profile Settings
+    // Seed an initial weight log, or append a new entry when weight changes in Assessment / Profile
     const weightCount = await prisma.weightLog.count({ where: { userId } });
     const weightChanged =
       existing && Math.abs(existing.currentWeightKg - profile.currentWeightKg) >= 0.1;
@@ -102,16 +102,26 @@ router.put('/', authenticate, async (req: AuthenticatedRequest, res: Response, n
           userId,
           weightKg: profile.currentWeightKg,
           bodyFatPercent: profile.bodyFatPercent ?? null,
-          notes: weightCount === 0 ? 'Initial fitness assessment weight' : 'Updated from Profile Settings',
+          notes:
+            weightCount === 0
+              ? 'Initial fitness assessment weight'
+              : 'Updated from Fitness Assessment / Profile',
         },
       });
     }
 
-    // If baseline measurements were entered on initial assessment and none logged yet, record them
+    // Record baseline measurements or append a new snapshot whenever assessment measurements change
     const hasMeasurements =
       profile.chestCm || profile.waistCm || profile.hipsCm || profile.armsCm || profile.thighsCm;
     const measurementCount = await prisma.measurementLog.count({ where: { userId } });
-    if (hasMeasurements && measurementCount === 0) {
+    const measurementsChanged =
+      existing &&
+      (existing.chestCm !== profile.chestCm ||
+        existing.waistCm !== profile.waistCm ||
+        existing.hipsCm !== profile.hipsCm ||
+        existing.armsCm !== profile.armsCm ||
+        existing.thighsCm !== profile.thighsCm);
+    if (hasMeasurements && (measurementCount === 0 || measurementsChanged)) {
       await prisma.measurementLog.create({
         data: {
           userId,
@@ -120,7 +130,10 @@ router.put('/', authenticate, async (req: AuthenticatedRequest, res: Response, n
           hipsCm: profile.hipsCm,
           armsCm: profile.armsCm,
           thighsCm: profile.thighsCm,
-          notes: 'Baseline assessment measurements',
+          notes:
+            measurementCount === 0
+              ? 'Baseline assessment measurements'
+              : 'Updated from Fitness Assessment',
         },
       });
     }

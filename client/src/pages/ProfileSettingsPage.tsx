@@ -16,18 +16,35 @@ import {
   User,
 } from '../types';
 
+const WORKOUT_DURATION_OPTIONS = [30, 45, 60, 75, 90, 105, 120, 150, 180];
+
+function sanitizeInt(raw: string): string {
+  return raw.replace(/[^0-9]/g, '');
+}
+
+function sanitizeDecimal(raw: string): string {
+  const cleaned = raw.replace(/[^0-9.]/g, '');
+  const firstDot = cleaned.indexOf('.');
+  if (firstDot === -1) return cleaned;
+  return cleaned.slice(0, firstDot + 1) + cleaned.slice(firstDot + 1).replace(/\./g, '');
+}
+
 export default function ProfileSettingsPage() {
   const { user, setUser, logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const p = user?.profile;
 
   const [fullName, setFullName] = useState(user?.fullName ?? '');
-  const [age, setAge] = useState(p?.age ?? 25);
+  const [ageText, setAgeText] = useState(p?.age ? String(p.age) : '');
   const [biologicalSex, setBiologicalSex] = useState<BiologicalSex>(p?.biologicalSex ?? 'MALE');
   const [genderIdentity, setGenderIdentity] = useState(p?.genderIdentity ?? '');
-  const [heightCm, setHeightCm] = useState(p?.heightCm ?? 175);
-  const [currentWeightKg, setCurrentWeightKg] = useState(p?.currentWeightKg ?? 72);
-  const [targetWeightKg, setTargetWeightKg] = useState(p?.targetWeightKg ? String(p.targetWeightKg) : '');
+  const [heightText, setHeightText] = useState(p?.heightCm ? String(p.heightCm) : '');
+  const [currentWeightText, setCurrentWeightText] = useState(
+    p?.currentWeightKg ? String(p.currentWeightKg) : ''
+  );
+  const [targetWeightText, setTargetWeightText] = useState(
+    p?.targetWeightKg ? String(p.targetWeightKg) : ''
+  );
   const [experienceLevel, setExperienceLevel] = useState<ExperienceLevel>(p?.experienceLevel ?? 'BEGINNER');
   const [primaryGoal, setPrimaryGoal] = useState(p?.primaryGoal ?? 'GENERAL_FITNESS');
   const [gymDaysPerWeek, setGymDaysPerWeek] = useState(p?.gymDaysPerWeek ?? 4);
@@ -58,26 +75,57 @@ export default function ProfileSettingsPage() {
   };
 
   const saveProfile = async (regeneratePlan: boolean) => {
-    setSaving(true);
     setMessage(null);
     setError(null);
+
+    const parsedAge = Number(ageText);
+    const parsedHeight = Number(heightText);
+    const parsedWeight = Number(currentWeightText);
+    const parsedTarget = targetWeightText.trim() ? Number(targetWeightText) : null;
+
+    if (fullName.trim().length < 2) {
+      setError('Full Name is required (at least 2 characters).');
+      return;
+    }
+    if (!ageText.trim() || !Number.isInteger(parsedAge) || parsedAge < 13 || parsedAge > 100) {
+      setError('Age is required (13–100).');
+      return;
+    }
+    if (!heightText.trim() || Number.isNaN(parsedHeight) || parsedHeight < 100 || parsedHeight > 250) {
+      setError('Height is required (100–250 cm).');
+      return;
+    }
+    if (!currentWeightText.trim() || Number.isNaN(parsedWeight) || parsedWeight < 30 || parsedWeight > 300) {
+      setError('Current Weight is required (30–300 kg).');
+      return;
+    }
+    if (parsedTarget !== null && (Number.isNaN(parsedTarget) || parsedTarget < 30 || parsedTarget > 300)) {
+      setError('Target Weight must be between 30 and 300 kg.');
+      return;
+    }
+    if (availableEquipment.length === 0) {
+      setError('Please select at least one equipment option.');
+      return;
+    }
+
+    setSaving(true);
     try {
       const res = await apiRequest<{ user: User }>('/profile', {
         method: 'PUT',
         body: JSON.stringify({
           fullName: fullName.trim(),
-          age: Number(age),
+          age: parsedAge,
           biologicalSex,
           genderIdentity: genderIdentity.trim() || null,
-          heightCm: Number(heightCm),
-          currentWeightKg: Number(currentWeightKg),
-          targetWeightKg: targetWeightKg ? Number(targetWeightKg) : null,
+          heightCm: parsedHeight,
+          currentWeightKg: parsedWeight,
+          targetWeightKg: parsedTarget,
           experienceLevel,
           primaryGoal,
           secondaryGoals: p?.secondaryGoals ?? [],
           gymDaysPerWeek: Number(gymDaysPerWeek),
           preferredDurationMin: Number(preferredDurationMin),
-          availableEquipment: availableEquipment.length ? availableEquipment : ['bodyweight'],
+          availableEquipment,
           targetMuscleGroups,
           workoutPreferences: p?.workoutPreferences ?? [],
           dietaryPreferences: dietaryPreferences.length ? dietaryPreferences : ['balanced'],
@@ -90,7 +138,7 @@ export default function ProfileSettingsPage() {
 
       if (regeneratePlan) {
         await apiRequest('/workouts/generate', { method: 'POST', body: JSON.stringify({}) });
-        setMessage('Profile updated and a fresh workout plan was generated!');
+        setMessage('Profile updated and your workout plan was adapted while keeping all saved progress!');
       } else {
         setMessage('Fitness profile saved successfully.');
       }
@@ -151,15 +199,22 @@ export default function ProfileSettingsPage() {
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div>
-            <label className="label-text">Full Name</label>
+            <label className="label-text">Full Name <span className="text-[#2196F3]">*</span></label>
             <input value={fullName} onChange={(e) => setFullName(e.target.value)} className="input-field" />
           </div>
           <div>
-            <label className="label-text">Age</label>
-            <input type="number" value={age} onChange={(e) => setAge(Number(e.target.value))} className="input-field" />
+            <label className="label-text">Age <span className="text-[#2196F3]">*</span></label>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={ageText}
+              onChange={(e) => setAgeText(sanitizeInt(e.target.value))}
+              placeholder="e.g. 24"
+              className="input-field"
+            />
           </div>
           <div>
-            <label className="label-text">Biological Sex</label>
+            <label className="label-text">Biological Sex <span className="text-[#2196F3]">*</span></label>
             <select value={biologicalSex} onChange={(e) => setBiologicalSex(e.target.value as BiologicalSex)} className="input-field">
               <option value="MALE">Male</option>
               <option value="FEMALE">Female</option>
@@ -170,16 +225,37 @@ export default function ProfileSettingsPage() {
             <input value={genderIdentity} onChange={(e) => setGenderIdentity(e.target.value)} className="input-field" placeholder="Optional" />
           </div>
           <div>
-            <label className="label-text">Height (cm)</label>
-            <input type="number" value={heightCm} onChange={(e) => setHeightCm(Number(e.target.value))} className="input-field" />
+            <label className="label-text">Height (cm) <span className="text-[#2196F3]">*</span></label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={heightText}
+              onChange={(e) => setHeightText(sanitizeDecimal(e.target.value))}
+              placeholder="e.g. 175"
+              className="input-field"
+            />
           </div>
           <div>
-            <label className="label-text">Current Weight (kg)</label>
-            <input type="number" step="0.1" value={currentWeightKg} onChange={(e) => setCurrentWeightKg(Number(e.target.value))} className="input-field" />
+            <label className="label-text">Current Weight (kg) <span className="text-[#2196F3]">*</span></label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={currentWeightText}
+              onChange={(e) => setCurrentWeightText(sanitizeDecimal(e.target.value))}
+              placeholder="e.g. 72"
+              className="input-field"
+            />
           </div>
           <div>
-            <label className="label-text">Target Weight (kg)</label>
-            <input type="number" step="0.1" value={targetWeightKg} onChange={(e) => setTargetWeightKg(e.target.value)} className="input-field" placeholder="Optional" />
+            <label className="label-text">Target Weight (kg, Optional)</label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={targetWeightText}
+              onChange={(e) => setTargetWeightText(sanitizeDecimal(e.target.value))}
+              className="input-field"
+              placeholder="Optional"
+            />
           </div>
           <div>
             <label className="label-text">Experience Level</label>
@@ -206,7 +282,7 @@ export default function ProfileSettingsPage() {
           <div>
             <label className="label-text">Workout Duration</label>
             <select value={preferredDurationMin} onChange={(e) => setPreferredDurationMin(Number(e.target.value))} className="input-field">
-              {[30, 45, 60, 75, 90].map((m) => <option key={m} value={m}>{m} min</option>)}
+              {WORKOUT_DURATION_OPTIONS.map((m) => <option key={m} value={m}>{m} min</option>)}
             </select>
           </div>
           <div>
@@ -336,7 +412,7 @@ export default function ProfileSettingsPage() {
         </p>
         <div className="flex flex-wrap gap-3">
           <Link to="/assessment" className="btn-secondary">
-            <ClipboardList className="h-4 w-4" /> Retake Guided Assessment
+            <ClipboardList className="h-4 w-4" /> View / Edit Fitness Assessment
           </Link>
           <button type="button" onClick={() => logout()} className="btn-secondary">
             <LogOut className="h-4 w-4" /> Sign Out

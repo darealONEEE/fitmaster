@@ -283,8 +283,10 @@ function getExercisesPerSession(durationMin: number, level: ExperienceLevel): nu
   if (durationMin <= 35) base = 4;
   else if (durationMin <= 50) base = 5;
   else if (durationMin <= 65) base = 6;
-  else base = 7;
-  return level === 'BEGINNER' ? Math.min(base, 5) : base;
+  else if (durationMin <= 95) base = 7;
+  else base = 8;
+  if (level === 'BEGINNER') return durationMin > 75 ? Math.min(base, 6) : Math.min(base, 5);
+  return base;
 }
 
 function getPrescription(goal: string, level: ExperienceLevel, isCompound: boolean, isPrimary: boolean) {

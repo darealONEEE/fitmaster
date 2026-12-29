@@ -81,11 +81,12 @@ function getExercisesPerSession(durationMin: number, experienceLevel: Experience
   if (durationMin <= 35) base = 4;
   else if (durationMin <= 50) base = 5;
   else if (durationMin <= 65) base = 6;
-  else base = 7;
+  else if (durationMin <= 95) base = 7;
+  else base = 8;
 
   // Beginners benefit from focused skill mastery rather than excessive exercise variety
   if (experienceLevel === 'BEGINNER') {
-    return Math.min(base, 5);
+    return durationMin > 75 ? Math.min(base, 6) : Math.min(base, 5);
   }
   return base;
 }
@@ -509,7 +510,10 @@ export async function generatePersonalizedWorkoutPlan(
     throw new Error('Please complete your fitness assessment before generating a workout plan.');
   }
 
-  const allExercises = await prisma.exercise.findMany();
+  const [allExercises, completedLogCount] = await Promise.all([
+    prisma.exercise.findMany(),
+    prisma.workoutLog.count({ where: { userId } }),
+  ]);
   if (allExercises.length === 0) {
     throw new Error('Exercise library is empty. Please seed the database first.');
   }
@@ -519,8 +523,12 @@ export async function generatePersonalizedWorkoutPlan(
   const exercisesPerSession = getExercisesPerSession(profile.preferredDurationMin, profile.experienceLevel);
   const templates = buildTemplatesForSplit(split, trainingDayIndices.length, profile.primaryGoal);
   const guidance = buildCoachingGuidance(profile, split);
+  const progressAdaptationNote =
+    completedLogCount > 0
+      ? ` Adapted to your updated goals while carrying forward your ${completedLogCount} logged session${completedLogCount === 1 ? '' : 's'} and strength history.`
+      : '';
 
-  // Deactivate previous active plans
+  // Deactivate previous active plans (workout logs, weight history, and PRs remain intact)
   await prisma.workoutPlan.updateMany({
     where: { userId, isActive: true },
     data: { isActive: false },
@@ -615,7 +623,7 @@ export async function generatePersonalizedWorkoutPlan(
       userId,
       name: guidance.planName,
       splitType: split,
-      description: guidance.description,
+      description: `${guidance.description}${progressAdaptationNote}`,
       goal: profile.primaryGoal,
       experienceLevel: profile.experienceLevel,
       daysPerWeek: profile.gymDaysPerWeek,
