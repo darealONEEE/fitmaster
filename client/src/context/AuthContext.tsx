@@ -1,6 +1,34 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { apiRequest, getToken, setToken } from '../lib/api';
+import { ApiError, apiRequest, getToken, setToken, warmUpBackend } from '../lib/api';
 import { User } from '../types';
+
+const USER_CACHE_KEY = 'fitmaster_user_cache';
+
+function readCachedUser(): User | null {
+  try {
+    const token = getToken();
+    if (!token || token === 'local_guest_user') return null;
+    const raw = localStorage.getItem(USER_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as User;
+    if (!parsed?.id || parsed.isGuest) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedUser(user: User | null): void {
+  try {
+    if (user && !user.isGuest) {
+      localStorage.setItem(USER_CACHE_KEY, JSON.stringify(user));
+    } else {
+      localStorage.removeItem(USER_CACHE_KEY);
+    }
+  } catch {
+    // ignore storage quota issues
+  }
+}
 
 export interface OtpRequestResponse {
   ok: boolean;
@@ -37,15 +65,27 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialCachedUser = readCachedUser();
+  const [user, setUserState] = useState<User | null>(initialCachedUser);
+  const [loading, setLoading] = useState(!initialCachedUser && Boolean(getToken()));
+
+  const setUser: React.Dispatch<React.SetStateAction<User | null>> = (value) => {
+    setUserState((prev) => {
+      const next = typeof value === 'function' ? value(prev) : value;
+      writeCachedUser(next);
+      return next;
+    });
+  };
 
   const refreshUser = async (): Promise<User | null> => {
     const token = getToken();
     if (!token || token === 'local_guest_user') {
       setToken(null);
-      setUser(null);
+      writeCachedUser(null);
+      setUserState(null);
       setLoading(false);
+      // Pre-warm the cloud backend while signed-out visitors browse or open /auth
+      void warmUpBackend();
       return null;
     }
 
@@ -53,15 +93,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const data = await apiRequest<{ user: User }>('/profile');
       if (!data?.user || data.user.isGuest) {
         setToken(null);
-        setUser(null);
+        writeCachedUser(null);
+        setUserState(null);
         return null;
       }
-      setUser(data.user);
+      writeCachedUser(data.user);
+      setUserState(data.user);
       return data.user;
-    } catch {
-      setToken(null);
-      setUser(null);
-      return null;
+    } catch (err) {
+      // Only evict cached session on genuine auth failure (401/403)
+      const status = err instanceof ApiError ? err.status : 0;
+      if (status === 401 || status === 403 || !readCachedUser()) {
+        setToken(null);
+        writeCachedUser(null);
+        setUserState(null);
+        return null;
+      }
+      return readCachedUser();
     } finally {
       setLoading(false);
     }
@@ -77,7 +125,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify({ email, password }),
     });
     setToken(data.token);
-    setUser(data.user);
+    writeCachedUser(data.user);
+    setUserState(data.user);
     return data.user;
   };
 
@@ -87,7 +136,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify({ fullName, email, password }),
     });
     setToken(data.token);
-    setUser(data.user);
+    writeCachedUser(data.user);
+    setUserState(data.user);
     return data.user;
   };
 
@@ -113,7 +163,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify(payload),
     });
     setToken(data.token);
-    setUser(data.user);
+    writeCachedUser(data.user);
+    setUserState(data.user);
     return data.user;
   };
 
@@ -124,7 +175,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // ignore network error on logout
     } finally {
       setToken(null);
-      setUser(null);
+      writeCachedUser(null);
+      setUserState(null);
     }
   };
 

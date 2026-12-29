@@ -12,6 +12,7 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { warmUpBackend } from '../lib/api';
 import BrandLogo from '../components/ui/BrandLogo';
 
 const PENDING_SIGNUP_KEY = 'fitmaster_pending_signup';
@@ -36,12 +37,28 @@ export default function AuthPage() {
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [wakingServer, setWakingServer] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
 
   const { login, requestRegistrationOtp, verifyAndRegister } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const redirectAfterAuth = (location.state as { from?: string } | null)?.from || '/dashboard';
+
+  // Proactively warm up the cloud API as soon as the Auth page opens
+  useEffect(() => {
+    void warmUpBackend();
+  }, []);
+
+  // Show a reassuring status hint if a fresh server deploy takes > 2.5s to wake
+  useEffect(() => {
+    if (!submitting) {
+      setWakingServer(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setWakingServer(true), 2500);
+    return () => window.clearTimeout(timer);
+  }, [submitting]);
 
   useEffect(() => {
     setMode(searchParams.get('mode') === 'register' ? 'register' : 'login');
@@ -395,7 +412,9 @@ export default function AuthPage() {
 
                 <button type="submit" disabled={submitting} className="btn-primary w-full py-3">
                   {submitting
-                    ? mode === 'register'
+                    ? wakingServer
+                      ? 'Waking up server... almost ready'
+                      : mode === 'register'
                       ? 'Sending Verification Email...'
                       : 'Signing in...'
                     : mode === 'register'
@@ -403,6 +422,11 @@ export default function AuthPage() {
                     : 'Sign In & Resume'}
                   <ArrowRight className="h-4 w-4" />
                 </button>
+                {submitting && wakingServer && (
+                  <p className="text-center text-[11px] font-medium text-[#0D47A1]/80 dark:text-[#90CAF9]">
+                    Connecting to the FitMaster cloud API — future sign-ins will be instant.
+                  </p>
+                )}
               </>
             )}
           </form>

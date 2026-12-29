@@ -61,6 +61,10 @@ const authLimiter = rateLimit({
 // Static fallback for local uploads when Supabase Storage is not configured
 app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
 
+app.get('/api/ping', (_req, res) => {
+  res.json({ ok: true, service: 'fitmaster-api' });
+});
+
 app.get('/api/health', async (_req, res) => {
   try {
     await prisma.$queryRaw`SELECT 1`;
@@ -92,4 +96,9 @@ app.use(errorHandler);
 
 app.listen(env.port, () => {
   console.log(`FitMaster API running on http://localhost:${env.port}`);
+  // Eagerly warm the Prisma/Postgres connection pool on boot so the first login is instant
+  prisma
+    .$connect()
+    .then(() => prisma.$queryRaw`SELECT 1`)
+    .catch((err) => console.warn('Initial Prisma warmup failed:', err?.message || err));
 });

@@ -3,6 +3,34 @@ import { handleLocalApiRequest } from './localApi';
 const TOKEN_KEY = 'fitmaster_token';
 const REMOTE_API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
+let lastWarmAttemptAt = 0;
+let warmInFlight: Promise<boolean> | null = null;
+
+/**
+ * Silently pings /api/health so cloud backends wake up while the user
+ * is still viewing the landing page or typing credentials.
+ */
+export function warmUpBackend(force = false): Promise<boolean> {
+  if (!REMOTE_API_BASE || !navigator.onLine) return Promise.resolve(true);
+
+  const now = Date.now();
+  if (!force && warmInFlight) return warmInFlight;
+  if (!force && now - lastWarmAttemptAt < 60_000) return Promise.resolve(true);
+
+  lastWarmAttemptAt = now;
+  warmInFlight = fetch(`${REMOTE_API_BASE}/health`, {
+    method: 'GET',
+    cache: 'no-store',
+  })
+    .then((res) => res.ok)
+    .catch(() => false)
+    .finally(() => {
+      warmInFlight = null;
+    });
+
+  return warmInFlight;
+}
+
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
