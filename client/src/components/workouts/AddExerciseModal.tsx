@@ -7,13 +7,13 @@ import {
   inferMovementPatternClient,
   searchFreeExerciseCatalog,
 } from '../../lib/freeExerciseDb';
-import { Exercise, ExperienceLevel, WorkoutDay } from '../../types';
+import { Exercise, ExperienceLevel, WorkoutDay, WorkoutDayExercise } from '../../types';
 import { getBundledAnatomicalImage } from '../exercises/ExerciseExecutionViewer';
 
 interface Props {
   day: WorkoutDay;
   onClose: () => void;
-  onAdded: (exerciseName: string) => Promise<void>;
+  onAdded: (exerciseName: string, createdItem?: WorkoutDayExercise) => Promise<void> | void;
 }
 
 const MUSCLE_OPTIONS = [
@@ -45,9 +45,9 @@ export default function AddExerciseModal({ day, onClose, onAdded }: Props) {
   const [tab, setTab] = useState<'library' | 'online' | 'custom'>('library');
 
   // Shared prescription settings applied when adding any exercise
-  const [sets, setSets] = useState(3);
+  const [setsText, setSetsText] = useState('3');
   const [reps, setReps] = useState('8-12');
-  const [restSeconds, setRestSeconds] = useState(90);
+  const [restText, setRestText] = useState('90');
 
   // Library tab
   const [search, setSearch] = useState('');
@@ -122,16 +122,16 @@ export default function AddExerciseModal({ day, onClose, onAdded }: Props) {
     setError(null);
     setSubmittingId(ex.id);
     try {
-      await apiRequest(`/workouts/days/${day.id}/exercises`, {
+      const res = await apiRequest<{ item?: WorkoutDayExercise }>(`/workouts/days/${day.id}/exercises`, {
         method: 'POST',
         body: JSON.stringify({
           exerciseId: ex.id,
-          sets: Math.max(1, Math.min(12, Number(sets) || 3)),
+          sets: Math.max(1, Math.min(12, Number(setsText) || 3)),
           reps: reps.trim() || '8-12',
-          restSeconds: Math.max(15, Math.min(420, Number(restSeconds) || 90)),
+          restSeconds: Math.max(15, Math.min(420, Number(restText) || 90)),
         }),
       });
-      await onAdded(ex.name);
+      await onAdded(ex.name, res?.item);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not add exercise.');
     } finally {
@@ -143,7 +143,7 @@ export default function AddExerciseModal({ day, onClose, onAdded }: Props) {
     setError(null);
     setSubmittingId(ex.externalId);
     try {
-      await apiRequest(`/workouts/days/${day.id}/exercises`, {
+      const res = await apiRequest<{ item?: WorkoutDayExercise }>(`/workouts/days/${day.id}/exercises`, {
         method: 'POST',
         body: JSON.stringify({
           customExercise: {
@@ -162,12 +162,12 @@ export default function AddExerciseModal({ day, onClose, onAdded }: Props) {
             imageUrl: ex.imageUrl,
             videoUrl: ex.videoUrl,
           },
-          sets: Math.max(1, Math.min(12, Number(sets) || 3)),
+          sets: Math.max(1, Math.min(12, Number(setsText) || 3)),
           reps: reps.trim() || '8-12',
-          restSeconds: Math.max(15, Math.min(420, Number(restSeconds) || 90)),
+          restSeconds: Math.max(15, Math.min(420, Number(restText) || 90)),
         }),
       });
-      await onAdded(ex.name);
+      await onAdded(ex.name, res?.item);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not import and add exercise.');
     } finally {
@@ -190,7 +190,7 @@ export default function AddExerciseModal({ day, onClose, onAdded }: Props) {
         .map((s) => s.trim())
         .filter(Boolean);
 
-      await apiRequest(`/workouts/days/${day.id}/exercises`, {
+      const res = await apiRequest<{ item?: WorkoutDayExercise }>(`/workouts/days/${day.id}/exercises`, {
         method: 'POST',
         body: JSON.stringify({
           customExercise: {
@@ -202,13 +202,13 @@ export default function AddExerciseModal({ day, onClose, onAdded }: Props) {
             instructions: steps,
             cues: steps.length > 0 ? [steps[0]] : ['Control the lowering phase and brace core'],
           },
-          sets: Math.max(1, Math.min(12, Number(sets) || 3)),
+          sets: Math.max(1, Math.min(12, Number(setsText) || 3)),
           reps: reps.trim() || '8-12',
-          restSeconds: Math.max(15, Math.min(420, Number(restSeconds) || 90)),
+          restSeconds: Math.max(15, Math.min(420, Number(restText) || 90)),
           notes: steps[0] || undefined,
         }),
       });
-      await onAdded(cleanName);
+      await onAdded(cleanName, res?.item);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create custom exercise.');
     } finally {
@@ -230,7 +230,7 @@ export default function AddExerciseModal({ day, onClose, onAdded }: Props) {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] m-0 flex items-center justify-center bg-[#071426]/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[70] m-0 flex items-center justify-center bg-[#071426]/75 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
@@ -259,11 +259,11 @@ export default function AddExerciseModal({ day, onClose, onAdded }: Props) {
               Sets
             </label>
             <input
-              type="number"
-              min={1}
-              max={12}
-              value={sets}
-              onChange={(e) => setSets(Number(e.target.value))}
+              type="text"
+              inputMode="numeric"
+              value={setsText}
+              onChange={(e) => setSetsText(e.target.value.replace(/[^0-9]/g, ''))}
+              placeholder="3"
               className="input-field mt-1 py-1.5 font-mono text-xs font-semibold"
             />
           </div>
@@ -284,12 +284,11 @@ export default function AddExerciseModal({ day, onClose, onAdded }: Props) {
               Rest (sec)
             </label>
             <input
-              type="number"
-              min={15}
-              max={420}
-              step={15}
-              value={restSeconds}
-              onChange={(e) => setRestSeconds(Number(e.target.value))}
+              type="text"
+              inputMode="numeric"
+              value={restText}
+              onChange={(e) => setRestText(e.target.value.replace(/[^0-9]/g, ''))}
+              placeholder="90"
               className="input-field mt-1 py-1.5 font-mono text-xs font-semibold"
             />
           </div>

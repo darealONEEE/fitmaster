@@ -1306,6 +1306,9 @@ export default function WorkoutPlanPage() {
           day={liveSessionDay}
           suggestions={insights?.exerciseSuggestions ?? {}}
           onClose={() => setLiveSessionDay(null)}
+          onPlanChanged={() => {
+            void fetchActivePlan(true);
+          }}
           onCompleted={async (msg) => {
             setLiveSessionDay(null);
             await fetchActivePlan(true);
