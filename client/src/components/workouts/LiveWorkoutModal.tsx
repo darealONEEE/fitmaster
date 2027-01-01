@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
+  Bell,
+  BellOff,
   Check,
   CheckCircle2,
   Clock,
@@ -16,9 +18,21 @@ import {
   Trash2,
   TrendingUp,
   Trophy,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import {
+  BackgroundTimerHandle,
+  createBackgroundCountdownWorker,
+  fireRestDoneNotification,
+  getNotificationStatus,
+  NotificationStatus,
+  playTimerCompleteSound,
+  requestTimerNotificationPermission,
+  unlockTimerAudio,
+} from '../../lib/restTimerAudio';
 import { ExerciseOverloadSuggestion } from '../../lib/smartCoach';
 import {
   convertWeightText,
@@ -61,32 +75,39 @@ interface LiveExerciseState {
   sets: LiveSet[];
 }
 
-function makeUid(prefix: string): string {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const REST_TIMER_STORAGE_KEY = 'fitmaster_live_rest_timer_v1';
+
+interface PersistedRestTimer {
+  dayId: string;
+  endAtMs: number | null;
+  pausedRemainingSec: number | null;
+  totalSec: number;
+  label: string;
 }
 
-function playBeep() {
+function readPersistedRestTimer(dayId: string): PersistedRestTimer | null {
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(880, ctx.currentTime);
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.onended = () => {
-      ctx.close().catch(() => {});
-    };
-    osc.start();
-    osc.stop(ctx.currentTime + 0.35);
+    const raw = localStorage.getItem(REST_TIMER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedRestTimer;
+    if (!parsed || parsed.dayId !== dayId) return null;
+    return parsed;
   } catch {
-    // ignore audio restrictions
+    return null;
   }
+}
+
+function writePersistedRestTimer(state: PersistedRestTimer | null): void {
+  try {
+    if (!state) localStorage.removeItem(REST_TIMER_STORAGE_KEY);
+    else localStorage.setItem(REST_TIMER_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function makeUid(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function formatTime(totalSec: number): string {
@@ -152,11 +173,30 @@ export default function LiveWorkoutModal({
   onPlanChanged,
 }: Props) {
   const [unit, setUnit] = useState<WeightUnit>(() => getStoredWeightUnit());
+  const sessionStartedAtRef = useRef<number>(Date.now());
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [restRemaining, setRestRemaining] = useState(0);
-  const [restTotal, setRestTotal] = useState(90);
-  const [restPaused, setRestPaused] = useState(false);
-  const [restLabel, setRestLabel] = useState('');
+
+  // Wall-clock anchored rest timer state (survives tab switches, phone lock, and backgrounding)
+  const initialRest = readPersistedRestTimer(day.id);
+  const initialRestEndAtMs =
+    initialRest?.endAtMs && initialRest.endAtMs > Date.now() ? initialRest.endAtMs : null;
+  const initialPausedRem =
+    !initialRestEndAtMs && initialRest?.pausedRemainingSec && initialRest.pausedRemainingSec > 0
+      ? initialRest.pausedRemainingSec
+      : null;
+
+  const [restEndAtMs, setRestEndAtMs] = useState<number | null>(initialRestEndAtMs);
+  const [restRemaining, setRestRemaining] = useState<number>(() => {
+    if (initialRestEndAtMs) return Math.max(0, Math.ceil((initialRestEndAtMs - Date.now()) / 1000));
+    if (initialPausedRem) return initialPausedRem;
+    return 0;
+  });
+  const [restTotal, setRestTotal] = useState<number>(initialRest?.totalSec || 90);
+  const [restPaused, setRestPaused] = useState<boolean>(Boolean(initialPausedRem));
+  const [restLabel, setRestLabel] = useState<string>(initialRest?.label || '');
+  const [restCompletedLabel, setRestCompletedLabel] = useState<string | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [notifStatus, setNotifStatus] = useState<NotificationStatus>(() => getNotificationStatus());
 
   const [rpeText, setRpeText] = useState('8');
   const [notes, setNotes] = useState('');
@@ -173,8 +213,17 @@ export default function LiveWorkoutModal({
     return day.exercises.map((item) => buildLiveExercise(item, suggestions, initialUnit));
   });
 
-  const beepedRef = useRef(false);
+  const completedEndAtRef = useRef<number | null>(null);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  const restLabelRef = useRef<string>(restLabel);
+  const restEndAtRef = useRef<number | null>(restEndAtMs);
+  const originalTitleRef = useRef<string>(typeof document !== 'undefined' ? document.title : 'FitMaster');
+  const workerRef = useRef<BackgroundTimerHandle | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+
+  soundEnabledRef.current = soundEnabled;
+  restLabelRef.current = restLabel;
+  restEndAtRef.current = restEndAtMs;
 
   const flashNotice = (msg: string) => {
     setStatusNotice(msg);
@@ -185,33 +234,134 @@ export default function LiveWorkoutModal({
   useEffect(() => {
     return () => {
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+      if (typeof document !== 'undefined') {
+        document.title = originalTitleRef.current;
+      }
     };
   }, []);
 
-  // Session elapsed timer
+  const triggerRestTimerComplete = (finishedEndAtMs: number) => {
+    if (completedEndAtRef.current === finishedEndAtMs) return;
+    completedEndAtRef.current = finishedEndAtMs;
+
+    setRestEndAtMs(null);
+    setRestRemaining(0);
+    setRestPaused(false);
+    setRestCompletedLabel(restLabelRef.current || 'Rest period');
+    writePersistedRestTimer(null);
+
+    if (soundEnabledRef.current) {
+      playTimerCompleteSound();
+    }
+    void fireRestDoneNotification(restLabelRef.current);
+
+    if (typeof document !== 'undefined') {
+      document.title = 'Rest Done! · FitMaster';
+      window.setTimeout(() => {
+        if (!restEndAtRef.current) {
+          document.title = originalTitleRef.current;
+        }
+      }, 6000);
+    }
+  };
+
+  // Wall-clock session elapsed timer (never freezes when tab is minimized or screen locked)
   useEffect(() => {
-    const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
-    return () => window.clearInterval(id);
+    const syncElapsed = () => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - sessionStartedAtRef.current) / 1000)));
+    };
+    syncElapsed();
+    const id = window.setInterval(syncElapsed, 1000);
+    window.addEventListener('focus', syncElapsed);
+    document.addEventListener('visibilitychange', syncElapsed);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', syncElapsed);
+      document.removeEventListener('visibilitychange', syncElapsed);
+    };
   }, []);
 
-  // Rest countdown timer
-  const restActive = restRemaining > 0;
+  // Dedicated Web Worker countdown ticker (keeps running accurately in background tabs)
   useEffect(() => {
-    if (!restActive || restPaused) return;
-    const id = window.setInterval(() => {
-      setRestRemaining((prev) => {
-        if (prev <= 1) {
-          if (!beepedRef.current) {
-            beepedRef.current = true;
-            playBeep();
-          }
-          return 0;
+    const handle = createBackgroundCountdownWorker(
+      (remSec) => {
+        setRestRemaining(remSec);
+      },
+      () => {
+        if (restEndAtRef.current) {
+          triggerRestTimerComplete(restEndAtRef.current);
         }
-        return prev - 1;
+      }
+    );
+    workerRef.current = handle;
+    return () => {
+      handle.terminate();
+      workerRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Sync Web Worker & wall-clock visibility/focus reconciliation whenever restEndAtMs changes
+  useEffect(() => {
+    if (!restEndAtMs || restPaused) {
+      workerRef.current?.stop();
+      return;
+    }
+
+    const syncFromWallClock = () => {
+      const remMs = restEndAtMs - Date.now();
+      if (remMs <= 0) {
+        triggerRestTimerComplete(restEndAtMs);
+      } else {
+        setRestRemaining(Math.ceil(remMs / 1000));
+      }
+    };
+
+    syncFromWallClock();
+    workerRef.current?.start(restEndAtMs);
+
+    const onReturn = () => syncFromWallClock();
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    return () => {
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restEndAtMs, restPaused]);
+
+  // Persist active/paused rest timer to localStorage so returning to the app preserves the countdown
+  useEffect(() => {
+    if (restEndAtMs && !restPaused) {
+      writePersistedRestTimer({
+        dayId: day.id,
+        endAtMs: restEndAtMs,
+        pausedRemainingSec: null,
+        totalSec: restTotal,
+        label: restLabel,
       });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [restActive, restPaused]);
+    } else if (restPaused && restRemaining > 0) {
+      writePersistedRestTimer({
+        dayId: day.id,
+        endAtMs: null,
+        pausedRemainingSec: restRemaining,
+        totalSec: restTotal,
+        label: restLabel,
+      });
+    } else {
+      writePersistedRestTimer(null);
+    }
+  }, [day.id, restEndAtMs, restPaused, restRemaining, restTotal, restLabel]);
+
+  // Live countdown in the browser tab title while rest timer is ticking
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (restRemaining > 0) {
+      document.title = `${restPaused ? 'Paused' : 'Rest'} ${formatTime(restRemaining)} · FitMaster`;
+    } else if (!restCompletedLabel) {
+      document.title = originalTitleRef.current;
+    }
+  }, [restRemaining, restPaused, restCompletedLabel]);
 
   const handleUnitSwitch = (nextUnit: WeightUnit) => {
     if (nextUnit === unit) return;
@@ -229,11 +379,70 @@ export default function LiveWorkoutModal({
   };
 
   const startRest = (seconds: number, label: string) => {
-    beepedRef.current = false;
-    setRestTotal(seconds);
-    setRestRemaining(seconds);
+    unlockTimerAudio();
+    const safeSec = Math.max(5, Math.round(seconds));
+    const nextEnd = Date.now() + safeSec * 1000;
+    completedEndAtRef.current = null;
+    setRestCompletedLabel(null);
+    setRestTotal(safeSec);
+    setRestRemaining(safeSec);
     setRestPaused(false);
     setRestLabel(label);
+    setRestEndAtMs(nextEnd);
+  };
+
+  const adjustRestSeconds = (deltaSec: number) => {
+    unlockTimerAudio();
+    if (restPaused) {
+      const nextRem = Math.max(5, restRemaining + deltaSec);
+      setRestRemaining(nextRem);
+      setRestTotal((t) => Math.max(t, nextRem));
+      return;
+    }
+    if (!restEndAtMs) return;
+    const currentRem = Math.max(0, Math.ceil((restEndAtMs - Date.now()) / 1000));
+    const nextRem = Math.max(5, currentRem + deltaSec);
+    const nextEnd = Date.now() + nextRem * 1000;
+    completedEndAtRef.current = null;
+    setRestRemaining(nextRem);
+    setRestTotal((t) => Math.max(t, nextRem));
+    setRestEndAtMs(nextEnd);
+  };
+
+  const toggleRestPause = () => {
+    unlockTimerAudio();
+    if (restPaused) {
+      const nextEnd = Date.now() + Math.max(1, restRemaining) * 1000;
+      completedEndAtRef.current = null;
+      setRestPaused(false);
+      setRestEndAtMs(nextEnd);
+    } else {
+      const currentRem = restEndAtMs
+        ? Math.max(1, Math.ceil((restEndAtMs - Date.now()) / 1000))
+        : restRemaining;
+      setRestPaused(true);
+      setRestEndAtMs(null);
+      setRestRemaining(currentRem);
+    }
+  };
+
+  const skipRestTimer = () => {
+    setRestEndAtMs(null);
+    setRestRemaining(0);
+    setRestPaused(false);
+    setRestCompletedLabel(null);
+    writePersistedRestTimer(null);
+  };
+
+  const handleEnableBackgroundAlerts = async () => {
+    unlockTimerAudio();
+    const status = await requestTimerNotificationPermission();
+    setNotifStatus(status);
+    if (status === 'granted') {
+      flashNotice('Background timer notifications enabled — you will be alerted even in another app or tab.');
+    } else if (status === 'denied') {
+      flashNotice('Browser notifications are blocked — the completion chime will still play.');
+    }
   };
 
   const isWeightInvalid = (val: string) => {
@@ -474,6 +683,7 @@ export default function LiveWorkoutModal({
               .join(', ')}.`
           : '';
 
+      writePersistedRestTimer(null);
       onCompleted(
         `Saved ${day.title} (${loggedSetCount} sets · ${loggedVolumeDisplay.toLocaleString()} ${unit} volume).${prText}`
       );
@@ -833,38 +1043,66 @@ export default function LiveWorkoutModal({
         </div>
       </div>
 
-      {/* Floating Auto Rest Countdown Bar */}
-      {restRemaining > 0 && (
+      {/* Floating Auto Rest Countdown Bar (wall-clock background accurate + chime) */}
+      {restRemaining > 0 ? (
         <div className="fixed inset-x-0 bottom-0 z-[65] border-t-2 border-[#2196F3] bg-[#0D47A1] px-4 py-3.5 text-white shadow-2xl">
           <div className="mx-auto max-w-4xl">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#90CAF9]">
-                  Rest Timer · {restLabel}
+                  Rest Timer · {restLabel} · Runs in background
                 </p>
                 <p className="font-mono text-2xl font-bold tabular-nums">{formatTime(restRemaining)}</p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
-                  onClick={() => setRestRemaining((s) => Math.max(5, s - 15))}
+                  onClick={() => {
+                    unlockTimerAudio();
+                    setSoundEnabled((s) => {
+                      const next = !s;
+                      if (next) playTimerCompleteSound();
+                      return next;
+                    });
+                  }}
+                  title={soundEnabled ? 'Mute timer chime' : 'Enable & test timer chime'}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#90CAF9]/40 px-2.5 py-1.5 text-xs font-semibold hover:bg-[#2196F3]/30"
+                >
+                  {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                  <span className="hidden sm:inline">{soundEnabled ? 'Sound On' : 'Muted'}</span>
+                </button>
+                {notifStatus !== 'unsupported' && notifStatus !== 'granted' && (
+                  <button
+                    type="button"
+                    onClick={handleEnableBackgroundAlerts}
+                    title="Enable background OS notifications when leaving this app"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#90CAF9]/40 px-2.5 py-1.5 text-xs font-semibold hover:bg-[#2196F3]/30"
+                  >
+                    {notifStatus === 'denied' ? (
+                      <BellOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Bell className="h-3.5 w-3.5" />
+                    )}
+                    <span className="hidden sm:inline">Alerts</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => adjustRestSeconds(-15)}
                   className="rounded-lg border border-[#90CAF9]/40 px-2.5 py-1.5 font-mono text-xs font-semibold hover:bg-[#2196F3]/30"
                 >
                   -15s
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setRestRemaining((s) => s + 15);
-                    setRestTotal((t) => Math.max(t, restRemaining + 15));
-                  }}
+                  onClick={() => adjustRestSeconds(15)}
                   className="rounded-lg border border-[#90CAF9]/40 px-2.5 py-1.5 font-mono text-xs font-semibold hover:bg-[#2196F3]/30"
                 >
                   +15s
                 </button>
                 <button
                   type="button"
-                  onClick={() => setRestPaused((p) => !p)}
+                  onClick={toggleRestPause}
                   className="inline-flex items-center gap-1 rounded-lg bg-[#2196F3] px-3 py-1.5 text-xs font-semibold hover:bg-[#90CAF9] hover:text-[#071E47]"
                 >
                   {restPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
@@ -880,7 +1118,7 @@ export default function LiveWorkoutModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setRestRemaining(0)}
+                  onClick={skipRestTimer}
                   className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-[#0D47A1] hover:bg-[#E3F2FD]"
                 >
                   <SkipForward className="h-3.5 w-3.5" /> Skip
@@ -889,13 +1127,36 @@ export default function LiveWorkoutModal({
             </div>
             <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/20">
               <div
-                className="h-full rounded-full bg-[#90CAF9] transition-all duration-1000"
+                className="h-full rounded-full bg-[#90CAF9] transition-all duration-500"
                 style={{ width: `${restPct}%` }}
               />
             </div>
           </div>
         </div>
-      )}
+      ) : restCompletedLabel ? (
+        <div className="fixed inset-x-0 bottom-0 z-[65] border-t-2 border-[#90CAF9] bg-[#2196F3] px-4 py-3.5 text-white shadow-2xl">
+          <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Volume2 className="h-5 w-5 shrink-0" />
+              <div>
+                <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#E3F2FD]">
+                  Rest Timer Complete
+                </p>
+                <p className="text-sm font-bold">
+                  Time&apos;s up for {restCompletedLabel} — ready for your next set!
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRestCompletedLabel(null)}
+              className="inline-flex items-center gap-1 rounded-lg bg-white px-3.5 py-1.5 text-xs font-bold text-[#0D47A1] hover:bg-[#E3F2FD]"
+            >
+              <Check className="h-3.5 w-3.5" /> Got It
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* Embedded Plate & Warm-Up Calculator */}
       {plateCalcTarget && (
