@@ -184,21 +184,30 @@ export default function WorkoutPlanPage() {
     }).catch(() => {});
   };
 
+  const getLocalTodayNumber = () => {
+    const d = new Date().getDay();
+    return d === 0 ? 7 : d;
+  };
+  const todayNumber = getLocalTodayNumber();
+
   const handleGenerate = async (overrideDays?: number) => {
     const targetDays = overrideDays ?? daysPerWeek;
+    const startDayNumber = getLocalTodayNumber();
     setGenerating(true);
     try {
       const res = await apiRequest<{ plan: WorkoutPlan; user?: User }>('/workouts/generate', {
         method: 'POST',
         body: JSON.stringify({
           daysPerWeek: targetDays,
+          startDayNumber,
           ...(selectedSplit ? { preferredSplit: selectedSplit } : {}),
         }),
       });
       setPlan(res.plan);
       if (res.user) setUser(res.user);
-      setSelectedDayNum(1);
-      showToast(`Generated "${res.plan.name}" for ${targetDays} workout days/week.`);
+      const firstDayNum = res.plan.days[0]?.dayNumber ?? startDayNumber;
+      setSelectedDayNum(firstDayNum);
+      showToast(`Generated "${res.plan.name}" starting today and ending Sunday.`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not generate workout plan.');
     } finally {
@@ -553,15 +562,18 @@ export default function WorkoutPlanPage() {
           </div>
         )}
 
-        {/* Stretched Schedule Notice */}
+        {/* Adaptive Weekly Schedule Notice */}
         {plan && (plan.skippedDaysCount ?? 0) > 0 && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#2196F3] bg-[#E3F2FD] px-4 py-3 text-xs dark:border-[#2196F3]/50 dark:bg-[#0D47A1]/30">
             <div className="flex items-center gap-2 text-[#0D47A1] dark:text-[#E3F2FD]">
               <CalendarClock className="h-4 w-4 shrink-0 text-[#0D47A1] dark:text-[#2196F3]" />
               <span>
-                <strong>Schedule Stretched:</strong> Cycle extended from 7 days to{' '}
-                <strong className="font-mono">{plan.days.length} days</strong> ({plan.skippedDaysCount} skipped{' '}
-                {plan.skippedDaysCount === 1 ? 'day' : 'days'}). All workouts and rest-day spacing are preserved.
+                <strong>Week Adapted Through Sunday:</strong> {plan.skippedDaysCount} skipped{' '}
+                {plan.skippedDaysCount === 1 ? 'day' : 'days'} — remaining days automatically re-fitted into{' '}
+                <strong className="font-mono">
+                  {plan.days.filter((d) => !d.isRestDay && d.status !== 'SKIPPED').length}
+                </strong>{' '}
+                workout{plan.days.filter((d) => !d.isRestDay && d.status !== 'SKIPPED').length === 1 ? '' : 's'} ending Sunday.
               </span>
             </div>
             <button
@@ -569,7 +581,7 @@ export default function WorkoutPlanPage() {
               disabled={generating}
               className="inline-flex items-center gap-1.5 rounded-md border border-[#2196F3] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0D47A1] hover:bg-[#90CAF9]/40 dark:border-[#2196F3]/60 dark:bg-[#0B1B36] dark:text-[#E3F2FD]"
             >
-              <RotateCcw className="h-3 w-3" /> Reset to 7-Day Cycle
+              <RotateCcw className="h-3 w-3" /> Rebuild From Today → Sun
             </button>
           </div>
         )}
@@ -599,12 +611,13 @@ export default function WorkoutPlanPage() {
       {/* Day Tabs */}
       {plan && (
         <>
-          {/* Day Tabs (dynamically stretches past 7 days when skipped) */}
+          {/* Day Tabs (anchored to actual start weekday through Sunday) */}
           <div className="flex gap-2 overflow-x-auto pb-1">
             {plan.days.map((d) => {
               const active = activeDay?.dayNumber === d.dayNumber;
               const isSkipped = d.status === 'SKIPPED';
               const isCompleted = d.status === 'COMPLETED';
+              const isToday = d.dayNumber === todayNumber;
               return (
                 <button
                   key={d.id}
@@ -618,12 +631,12 @@ export default function WorkoutPlanPage() {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
-                    <p className="whitespace-nowrap font-mono text-[10px] font-bold uppercase tracking-wider text-[#0D47A1]/70 dark:text-[#90CAF9]">
-                      Day {d.dayNumber} · {d.dayName.replace(/^Wk \d+ · /, '').slice(0, 3)}
+                    <p className="whitespace-nowrap font-mono text-[10px] font-bold uppercase tracking-wider text-[#0D47A1]/80 dark:text-[#90CAF9]">
+                      {d.dayName.replace(/^Wk \d+ · /, '').slice(0, 3)}
                     </p>
-                    {d.isExtendedDay && (
-                      <span className="shrink-0 rounded bg-[#0D47A1] px-1 py-0.5 font-mono text-[9px] font-bold text-white dark:bg-[#2196F3]">
-                        EXT
+                    {isToday && (
+                      <span className="shrink-0 rounded bg-[#2196F3] px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
+                        TODAY
                       </span>
                     )}
                     {isCompleted && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#2196F3]" />}
@@ -635,11 +648,6 @@ export default function WorkoutPlanPage() {
                       ? 'Rest Day'
                       : `${d.exercises.length} Exercises`}
                   </p>
-                  {d.originalDayName && !isSkipped && (
-                    <p className="mt-0.5 truncate font-mono text-[10px] text-[#2196F3] dark:text-[#90CAF9]">
-                      from {d.originalDayName.replace(/^Wk \d+ · /, '').slice(0, 3)}
-                    </p>
-                  )}
                 </button>
               );
             })}
@@ -652,17 +660,12 @@ export default function WorkoutPlanPage() {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs font-bold uppercase tracking-wider text-[#2196F3] dark:text-[#90CAF9]">
-                      Day {activeDay.dayNumber} · {activeDay.dayName}
+                      {activeDay.dayName}
                       {!activeDay.isRestDay ? ` · ~${activeDay.estimatedMinutes} min` : ''}
                     </span>
-                    {activeDay.originalDayName && activeDay.status !== 'SKIPPED' && (
-                      <span className="rounded-md bg-[#E3F2FD] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#0D47A1] dark:bg-[#0D47A1]/50 dark:text-[#90CAF9]">
-                        Shifted from {activeDay.originalDayName}
-                      </span>
-                    )}
-                    {activeDay.isExtendedDay && (
-                      <span className="rounded-md bg-[#0D47A1] px-2 py-0.5 font-mono text-[10px] font-semibold text-white dark:bg-[#2196F3]">
-                        Extended Cycle Day
+                    {activeDay.dayNumber === todayNumber && (
+                      <span className="rounded-md bg-[#2196F3] px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                        Today
                       </span>
                     )}
                   </div>
@@ -690,7 +693,7 @@ export default function WorkoutPlanPage() {
                       disabled={skipping}
                       className="btn-secondary text-xs"
                     >
-                      <RotateCcw className="h-3.5 w-3.5" /> Undo Skip &amp; Pull Schedule Back
+                      <RotateCcw className="h-3.5 w-3.5" /> Undo Skip &amp; Re-Fit Week
                     </button>
                   ) : activeDay.status === 'COMPLETED' ? (
                     <>
@@ -713,7 +716,7 @@ export default function WorkoutPlanPage() {
                             disabled={skipping}
                             className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#2196F3] bg-[#E3F2FD] px-3 py-2 text-xs font-semibold text-[#0D47A1] transition-colors hover:bg-[#90CAF9]/40 dark:border-[#2196F3]/60 dark:bg-[#0D47A1]/30 dark:text-[#E3F2FD] dark:hover:bg-[#0D47A1]/55"
                           >
-                            <SkipForward className="h-3.5 w-3.5" /> Skip Gym Day
+                            <SkipForward className="h-3.5 w-3.5" /> Skip Day &amp; Adapt Week
                           </button>
                           <button
                             onClick={() => setLiveSessionDay(activeDay)}

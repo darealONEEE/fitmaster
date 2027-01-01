@@ -5,24 +5,22 @@ import { prisma } from '../lib/prisma';
 import { getCachedAllExercises, invalidateExerciseCatalogCache } from '../lib/cache';
 import { authenticate, AuthenticatedRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
-import { generatePersonalizedWorkoutPlan, getExerciseAlternatives } from '../services/workoutEngine';
+import {
+  generatePersonalizedWorkoutPlan,
+  getExerciseAlternatives,
+  refitRemainingDaysThroughSunday,
+} from '../services/workoutEngine';
 import { computeResumeState, computeSmartInsights } from '../services/smartCoach';
 import { inferMovementPattern } from '../services/freeExerciseDbService';
 
 const router = Router();
-const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-
-function formatCycleDayName(dayNumber: number): string {
-  const weekday = WEEKDAYS[(dayNumber - 1) % 7];
-  const weekNum = Math.floor((dayNumber - 1) / 7) + 1;
-  return weekNum > 1 ? `Wk ${weekNum} · ${weekday}` : weekday;
-}
 
 const generateSchema = z.object({
   preferredSplit: z
     .enum(['FULL_BODY', 'PPL', 'UPPER_LOWER', 'BRO_SPLIT', 'STRENGTH', 'BEGINNER_FULL_BODY'])
     .optional(),
   daysPerWeek: z.number().int().min(2).max(7).optional(),
+  startDayNumber: z.number().int().min(1).max(7).optional(),
 });
 
 const updateExerciseSchema = z.object({
@@ -204,7 +202,8 @@ router.post('/generate', async (req: AuthenticatedRequest, res: Response, next: 
 
     const plan = await generatePersonalizedWorkoutPlan(
       userId,
-      body.preferredSplit as SplitType | undefined
+      body.preferredSplit as SplitType | undefined,
+      body.startDayNumber
     );
     const user = await prisma.user.findUnique({
       where: { id: userId },
@@ -277,13 +276,13 @@ router.post('/deload', async (req: AuthenticatedRequest, res: Response, next: Ne
   }
 });
 
-// Skip a gym day and stretch the remaining plan forward by +1 day
+// Skip a gym day and adapt/regenerate remaining days through Sunday (never overflows past Sunday)
 router.post('/days/:dayId/skip', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const dayId = String(req.params.dayId);
     const targetDay = await prisma.workoutDay.findUnique({
       where: { id: dayId },
-      include: { plan: { include: { days: { orderBy: { dayNumber: 'asc' } } } } },
+      include: { plan: true },
     });
 
     if (!targetDay || targetDay.plan.userId !== req.user!.userId) {
@@ -298,74 +297,29 @@ router.post('/days/:dayId/skip', async (req: AuthenticatedRequest, res: Response
     if (targetDay.isRestDay) {
       throw new AppError('Rest days do not need to be skipped.', 400);
     }
-    if (targetDay.plan.skippedDaysCount >= 7) {
-      throw new AppError('Maximum 7 skipped days reached for this cycle.', 400);
-    }
 
-    const plan = targetDay.plan;
-    const daysToShift = plan.days
-      .filter((d) => d.dayNumber >= targetDay.dayNumber)
-      .sort((a, b) => b.dayNumber - a.dayNumber); // Descending so unique(planId, dayNumber) never collides
-
-    await prisma.$transaction(async (tx) => {
-      for (const d of daysToShift) {
-        const nextNum = d.dayNumber + 1;
-        await tx.workoutDay.update({
-          where: { id: d.id },
-          data: {
-            dayNumber: nextNum,
-            dayName: formatCycleDayName(nextNum),
-            originalDayName: d.originalDayName || (!d.isRestDay ? d.dayName : null),
-            isExtendedDay: nextNum > 7,
-          },
-        });
-      }
-
-      await tx.workoutDay.create({
-        data: {
-          planId: plan.id,
-          dayNumber: targetDay.dayNumber,
-          dayName: formatCycleDayName(targetDay.dayNumber),
-          title: `Skipped — ${targetDay.title.split('—')[0].trim()} Shifted`,
-          isRestDay: true,
-          status: WorkoutDayStatus.SKIPPED,
-          originalDayName: targetDay.dayName,
-          isExtendedDay: targetDay.dayNumber > 7,
-          focusMuscles: [],
-          warmupNotes: 'Missed gym day logged. No workout lost — your session shifted to the next day.',
-          cooldownNotes: 'Light walk or gentle stretching; resume on your shifted day.',
-          recoveryNotes: `Plan stretched by +1 day. "${targetDay.title}" moved to ${formatCycleDayName(targetDay.dayNumber + 1)} while preserving rest-day spacing.`,
-          estimatedMinutes: 0,
-        },
-      });
-
-      await tx.workoutPlan.update({
-        where: { id: plan.id },
-        data: {
-          skippedDaysCount: plan.skippedDaysCount + 1,
-          cycleLengthDays: plan.days.length + 1,
-        },
-      });
+    const result = await refitRemainingDaysThroughSunday({
+      planId: targetDay.planId,
+      userId: req.user!.userId,
+      pivotDayNumber: targetDay.dayNumber,
+      mode: 'skip',
+      pivotDayId: targetDay.id,
+      pivotDayName: targetDay.dayName,
     });
 
-    const updatedPlan = await prisma.workoutPlan.findUnique({ where: { id: plan.id }, include: planInclude });
-    res.json({
-      plan: updatedPlan,
-      shiftedToDayNumber: targetDay.dayNumber + 1,
-      message: `Skipped ${targetDay.dayName}. Plan stretched to ${(updatedPlan?.days.length ?? 8)} days — "${targetDay.title}" moved to ${formatCycleDayName(targetDay.dayNumber + 1)}.`,
-    });
+    res.json(result);
   } catch (err) {
     next(err);
   }
 });
 
-// Undo a skipped day and pull the stretched schedule back by 1 day
+// Restore a skipped day and adapt remaining days through Sunday
 router.post('/days/:dayId/unskip', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const dayId = String(req.params.dayId);
     const skippedDay = await prisma.workoutDay.findUnique({
       where: { id: dayId },
-      include: { plan: { include: { days: { orderBy: { dayNumber: 'asc' } } } } },
+      include: { plan: true },
     });
 
     if (!skippedDay || skippedDay.plan.userId !== req.user!.userId) {
@@ -375,42 +329,16 @@ router.post('/days/:dayId/unskip', async (req: AuthenticatedRequest, res: Respon
       throw new AppError('Only skipped days can be restored.', 400);
     }
 
-    const plan = skippedDay.plan;
-    const daysAfter = plan.days
-      .filter((d) => d.dayNumber > skippedDay.dayNumber)
-      .sort((a, b) => a.dayNumber - b.dayNumber); // Ascending after deleting skippedDay
-
-    await prisma.$transaction(async (tx) => {
-      await tx.workoutDay.delete({ where: { id: skippedDay.id } });
-
-      for (const d of daysAfter) {
-        const nextNum = d.dayNumber - 1;
-        const nextName = formatCycleDayName(nextNum);
-        await tx.workoutDay.update({
-          where: { id: d.id },
-          data: {
-            dayNumber: nextNum,
-            dayName: nextName,
-            isExtendedDay: nextNum > 7,
-            originalDayName: d.originalDayName === nextName ? null : d.originalDayName,
-          },
-        });
-      }
-
-      await tx.workoutPlan.update({
-        where: { id: plan.id },
-        data: {
-          skippedDaysCount: Math.max(0, plan.skippedDaysCount - 1),
-          cycleLengthDays: Math.max(7, plan.days.length - 1),
-        },
-      });
+    const result = await refitRemainingDaysThroughSunday({
+      planId: skippedDay.planId,
+      userId: req.user!.userId,
+      pivotDayNumber: skippedDay.dayNumber,
+      mode: 'unskip',
+      pivotDayId: skippedDay.id,
+      pivotDayName: skippedDay.dayName,
     });
 
-    const updatedPlan = await prisma.workoutPlan.findUnique({ where: { id: plan.id }, include: planInclude });
-    res.json({
-      plan: updatedPlan,
-      message: `Restored schedule — cycle length is now ${updatedPlan?.days.length ?? 7} days.`,
-    });
+    res.json(result);
   } catch (err) {
     next(err);
   }

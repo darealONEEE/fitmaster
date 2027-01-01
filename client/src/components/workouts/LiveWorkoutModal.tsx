@@ -509,7 +509,7 @@ export default function LiveWorkoutModal({
               </span>
             </div>
             <h2 className="mt-0.5 font-display text-lg font-bold text-[#0D47A1] dark:text-[#E3F2FD]">
-              Day {day.dayNumber}: {day.title}
+              {day.dayName}: {day.title}
             </h2>
           </div>
 

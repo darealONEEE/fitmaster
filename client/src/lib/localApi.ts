@@ -546,17 +546,62 @@ function pickExercise(
   return scored[0]?.ex ?? null;
 }
 
-function formatCycleDayName(dayNumber: number): string {
-  const weekday = WEEKDAYS[(dayNumber - 1) % 7];
-  const weekNum = Math.floor((dayNumber - 1) / 7) + 1;
-  return weekNum > 1 ? `Wk ${weekNum} · ${weekday}` : weekday;
+function getLocalTodayNum(): number {
+  const d = new Date().getDay();
+  return d === 0 ? 7 : d;
 }
 
-function generatePlanObject(profile: FitnessProfile, allExercises: Exercise[], preferredSplit?: SplitType): WorkoutPlan {
-  const split = chooseSplit(profile, preferredSplit);
-  const trainingIndices = getTrainingDayIndices(profile.gymDaysPerWeek);
+function pickSpacedLocalDayNumbers(openDayNumbers: number[], desiredCount: number): number[] {
+  const n = openDayNumbers.length;
+  if (n === 0 || desiredCount <= 0) return [];
+  if (n === 7 && openDayNumbers[0] === 1) {
+    return getTrainingDayIndices(desiredCount).map((i) => i + 1);
+  }
+  const count = Math.min(desiredCount, n);
+  if (count >= n) return [...openDayNumbers];
+  if (count === 1) return [openDayNumbers[0]];
+  const restCount = n - count;
+  const restIndices = new Set<number>();
+  for (let r = 0; r < restCount; r++) {
+    let idx = Math.floor(((r + 1) * n) / (restCount + 1));
+    if (idx <= 0) idx = 1;
+    if (idx >= n) idx = n - 1;
+    while (restIndices.has(idx) && idx < n - 1) idx++;
+    while (restIndices.has(idx) && idx > 1) idx--;
+    restIndices.add(idx);
+  }
+  return openDayNumbers.filter((_, i) => !restIndices.has(i));
+}
+
+function chooseSplitForLocalCount(
+  profile: FitnessProfile,
+  trainingCount: number,
+  preferredSplit?: SplitType
+): SplitType {
+  if (trainingCount <= 2) {
+    return profile.experienceLevel === 'BEGINNER' ? 'BEGINNER_FULL_BODY' : 'FULL_BODY';
+  }
+  if (preferredSplit) return preferredSplit;
+  return chooseSplit({ ...profile, gymDaysPerWeek: trainingCount });
+}
+
+function generatePlanObject(
+  profile: FitnessProfile,
+  allExercises: Exercise[],
+  preferredSplit?: SplitType,
+  requestedStartDayNumber?: number
+): WorkoutPlan {
+  const startDay = Math.max(1, Math.min(7, requestedStartDayNumber ?? getLocalTodayNum()));
+  const weekDayNums: number[] = [];
+  for (let d = startDay; d <= 7; d++) weekDayNums.push(d);
+
+  const trainingNums = pickSpacedLocalDayNumbers(weekDayNums, profile.gymDaysPerWeek);
+  const trainingSet = new Set(trainingNums);
+  const fittedCount = trainingNums.length;
+
+  const split = chooseSplitForLocalCount(profile, fittedCount, preferredSplit);
   const perSession = getExercisesPerSession(profile.preferredDurationMin, profile.experienceLevel);
-  const templates = buildTemplates(split, trainingIndices.length, profile.primaryGoal);
+  const templates = buildTemplates(split, Math.max(1, fittedCount), profile.primaryGoal);
 
   const splitLabels: Record<SplitType, string> = {
     BEGINNER_FULL_BODY: 'Beginner Full-Body Foundation',
@@ -572,13 +617,14 @@ function generatePlanObject(profile: FitnessProfile, allExercises: Exercise[], p
   const usedWeek = new Set<string>();
   let tIdx = 0;
 
-  const days: WorkoutDay[] = WEEKDAYS.map((dayName, idx) => {
+  const days: WorkoutDay[] = weekDayNums.map((dayNumber) => {
+    const dayName = WEEKDAYS[(dayNumber - 1) % 7];
     const dayId = uid('day');
-    if (!trainingIndices.includes(idx)) {
+    if (!trainingSet.has(dayNumber)) {
       return {
         id: dayId,
         planId,
-        dayNumber: idx + 1,
+        dayNumber,
         dayName,
         title: 'Active Recovery & Mobility',
         isRestDay: true,
@@ -622,7 +668,7 @@ function generatePlanObject(profile: FitnessProfile, allExercises: Exercise[], p
     return {
       id: dayId,
       planId,
-      dayNumber: idx + 1,
+      dayNumber,
       dayName,
       title: tmpl.title,
       isRestDay: false,
@@ -638,12 +684,14 @@ function generatePlanObject(profile: FitnessProfile, allExercises: Exercise[], p
     };
   });
 
+  const windowLabel = startDay === 1 ? 'Mon–Sun' : `${WEEKDAYS[startDay - 1].slice(0, 3)}–Sun`;
+
   return {
     id: planId,
     userId: 'guest_user',
-    name: `${splitLabels[split]} (${profile.gymDaysPerWeek} Days/Wk)`,
+    name: `${splitLabels[split]} (${windowLabel} · ${fittedCount} ${fittedCount === 1 ? 'Workout' : 'Workouts'})`,
     splitType: split,
-    description: `Tailored for your ${profile.experienceLevel.toLowerCase()} level and ${profile.primaryGoal.replace(/_/g, ' ').toLowerCase()} goal within ~${profile.preferredDurationMin} min/session.${limitList.length ? ` Joint-safe substitutions applied for: ${limitList.join(', ')}.` : ''}`,
+    description: `Tailored for your ${profile.experienceLevel.toLowerCase()} level and ${profile.primaryGoal.replace(/_/g, ' ').toLowerCase()} goal within ~${profile.preferredDurationMin} min/session.${startDay > 1 ? ` Calendar-aligned from ${WEEKDAYS[startDay - 1]} through Sunday.` : ''}${limitList.length ? ` Joint-safe substitutions applied for: ${limitList.join(', ')}.` : ''}`,
     goal: profile.primaryGoal,
     experienceLevel: profile.experienceLevel,
     daysPerWeek: profile.gymDaysPerWeek,
@@ -663,6 +711,122 @@ function generatePlanObject(profile: FitnessProfile, allExercises: Exercise[], p
     isActive: true,
     createdAt: new Date().toISOString(),
     days,
+  };
+}
+
+function refitRemainingDaysLocal(
+  plan: WorkoutPlan,
+  profile: FitnessProfile,
+  allExercises: Exercise[],
+  pivotDay: WorkoutDay,
+  mode: 'skip' | 'unskip'
+): { shiftedToDayNumber: number; remainingTrainingDays: number; message: string } {
+  plan.days = plan.days.filter((d) => d.dayNumber >= 1 && d.dayNumber <= 7);
+
+  if (mode === 'skip') {
+    pivotDay.status = 'SKIPPED';
+    pivotDay.isRestDay = true;
+    pivotDay.isExtendedDay = false;
+    pivotDay.title = 'Skipped — Week Adapted to Sunday';
+    pivotDay.focusMuscles = [];
+    pivotDay.estimatedMinutes = 0;
+    pivotDay.exercises = [];
+  } else {
+    pivotDay.status = 'SCHEDULED';
+  }
+
+  const completedCount = plan.days.filter((d) => d.status === 'COMPLETED').length;
+  const skippedCount = plan.days.filter((d) => d.status === 'SKIPPED').length;
+  const openDays = plan.days.filter((d) => {
+    if (d.status === 'COMPLETED' || d.status === 'SKIPPED') return false;
+    return mode === 'skip' ? d.dayNumber > pivotDay.dayNumber : d.dayNumber >= pivotDay.dayNumber;
+  });
+
+  const earlierWorkouts = plan.days.filter(
+    (d) => d.status === 'SCHEDULED' && !d.isRestDay && !openDays.some((o) => o.id === d.id)
+  );
+
+  const targetWeekly = plan.daysPerWeek === 7 ? 6 : plan.daysPerWeek;
+  const desiredRemaining = Math.max(0, targetWeekly - (completedCount + earlierWorkouts.length));
+  const fitCount = Math.min(desiredRemaining, openDays.length);
+  const chosenNums = new Set(
+    pickSpacedLocalDayNumbers(
+      openDays.map((d) => d.dayNumber),
+      fitCount
+    )
+  );
+
+  const adaptedSplit = fitCount > 0 ? chooseSplitForLocalCount(profile, fitCount) : plan.splitType;
+  const perSession = getExercisesPerSession(profile.preferredDurationMin, profile.experienceLevel);
+  const templates = buildTemplates(adaptedSplit, Math.max(1, fitCount), profile.primaryGoal);
+  const usedWeek = new Set<string>();
+  let tIdx = 0;
+
+  for (const day of openDays) {
+    if (!chosenNums.has(day.dayNumber)) {
+      day.isRestDay = true;
+      day.status = 'SCHEDULED';
+      day.title = 'Active Recovery & Mobility';
+      day.focusMuscles = [];
+      day.estimatedMinutes = 20;
+      day.exercises = [];
+      continue;
+    }
+
+    const tmpl = templates[tIdx % templates.length];
+    tIdx++;
+    const usedToday = new Set<string>();
+    const dayExercises: WorkoutDayExercise[] = [];
+    for (const slot of tmpl.slots.slice(0, perSession)) {
+      const ex = pickExercise(slot, allExercises, usedToday, usedWeek, profile);
+      if (!ex) continue;
+      usedToday.add(ex.id);
+      usedWeek.add(ex.id);
+      const rx = getPrescription(profile.primaryGoal, profile.experienceLevel, ex.isCompound, Boolean(slot.isPrimary));
+      dayExercises.push({
+        id: uid('wde'),
+        workoutDayId: day.id,
+        exerciseId: ex.id,
+        orderIndex: dayExercises.length,
+        sets: rx.sets,
+        reps: rx.reps,
+        restSeconds: rx.restSeconds,
+        targetRpe: rx.targetRpe,
+        notes: ex.cues[0] || 'Control tempo and use full range of motion.',
+        exercise: ex,
+      });
+    }
+    day.isRestDay = false;
+    day.status = 'SCHEDULED';
+    day.title = tmpl.title;
+    day.focusMuscles = tmpl.focusMuscles;
+    day.warmupNotes = tmpl.warmupFocus;
+    day.cooldownNotes = tmpl.cooldownFocus;
+    day.recoveryNotes = null;
+    day.estimatedMinutes = profile.preferredDurationMin;
+    day.exercises = dayExercises;
+  }
+
+  plan.skippedDaysCount = skippedCount;
+  plan.cycleLengthDays = plan.days.length;
+  plan.splitType = adaptedSplit;
+
+  const nextTrainingDay = openDays.find((d) => !d.isRestDay) ?? openDays[0] ?? pivotDay;
+  const msg =
+    mode === 'skip'
+      ? fitCount > 0
+        ? `Skipped ${pivotDay.dayName}. Automatically adapted remaining days through Sunday into a ${fitCount}-day workout plan.`
+        : `Skipped ${pivotDay.dayName}. No days remain before Sunday.`
+      : `Restored ${pivotDay.dayName} and re-fitted ${fitCount} workout${fitCount === 1 ? '' : 's'} through Sunday.`;
+
+  if (mode === 'skip') {
+    pivotDay.recoveryNotes = msg;
+  }
+
+  return {
+    shiftedToDayNumber: nextTrainingDay.dayNumber,
+    remainingTrainingDays: fitCount,
+    message: msg,
   };
 }
 
@@ -1380,28 +1544,30 @@ export async function handleLocalApiRequest<T>(path: string, options: RequestIni
 
   if (pathname === '/workouts/generate' && method === 'POST') {
     const preferredSplit = body.preferredSplit as SplitType | undefined;
+    const startDayNumber =
+      typeof body.startDayNumber === 'number' && body.startDayNumber >= 1 && body.startDayNumber <= 7
+        ? body.startDayNumber
+        : getLocalTodayNum();
     if (typeof body.daysPerWeek === 'number' && body.daysPerWeek >= 2 && body.daysPerWeek <= 7) {
       store.user.profile!.gymDaysPerWeek = body.daysPerWeek;
     }
     store.plans.forEach((p) => (p.isActive = false));
-    const plan = generatePlanObject(store.user.profile!, store.exercises, preferredSplit);
+    const plan = generatePlanObject(store.user.profile!, store.exercises, preferredSplit, startDayNumber);
     store.plans.unshift(plan);
     saveStore(store);
     return { plan, user: store.user } as T;
   }
 
-  // Skip a gym day and stretch the entire remaining plan forward by +1 day
+  // Skip a gym day and adapt remaining days through Sunday
   if (pathname.startsWith('/workouts/days/') && pathname.endsWith('/skip') && method === 'POST') {
     const dayId = pathname.replace('/workouts/days/', '').replace('/skip', '');
     const plan = store.plans.find((p) => p.isActive) ?? store.plans[0];
     if (!plan) throw new Error('No active workout plan found.');
 
-    const idx = plan.days.findIndex((d) => d.id === dayId);
-    if (idx === -1) throw new Error('Workout day not found.');
-
-    const targetDay = plan.days[idx];
+    const targetDay = plan.days.find((d) => d.id === dayId);
+    if (!targetDay) throw new Error('Workout day not found.');
     if (targetDay.status === 'SKIPPED') {
-      return { plan, shiftedToDayNumber: idx + 1, message: 'This day is already marked skipped.' } as T;
+      return { plan, shiftedToDayNumber: targetDay.dayNumber, message: 'This day is already marked skipped.' } as T;
     }
     if (targetDay.status === 'COMPLETED') {
       throw new Error('Completed workouts cannot be skipped.');
@@ -1409,84 +1575,26 @@ export async function handleLocalApiRequest<T>(path: string, options: RequestIni
     if (targetDay.isRestDay) {
       throw new Error('Rest days do not need to be skipped.');
     }
-    if ((plan.skippedDaysCount ?? 0) >= 7) {
-      throw new Error('Maximum 7 skipped days reached for this cycle — consider resetting to a fresh 7-day cycle.');
-    }
 
-    const before = plan.days.slice(0, idx);
-    const shifted = plan.days.slice(idx).map((d, offset) => {
-      const nextNum = idx + offset + 2;
-      return {
-        ...d,
-        dayNumber: nextNum,
-        dayName: formatCycleDayName(nextNum),
-        originalDayName: d.originalDayName || (!d.isRestDay ? d.dayName : null),
-        isExtendedDay: nextNum > 7,
-      };
-    });
-
-    const skippedEntry: WorkoutDay = {
-      id: uid('skip'),
-      planId: plan.id,
-      dayNumber: idx + 1,
-      dayName: formatCycleDayName(idx + 1),
-      title: `Skipped — ${targetDay.title.split('—')[0].trim()} Shifted`,
-      isRestDay: true,
-      status: 'SKIPPED',
-      originalDayName: targetDay.dayName,
-      isExtendedDay: idx + 1 > 7,
-      focusMuscles: [],
-      warmupNotes: 'Missed gym day logged. No workout lost — your session has been shifted to the next day.',
-      cooldownNotes: 'Light walk or stretching if energy allows; resume on your shifted day.',
-      recoveryNotes: `Plan stretched by +1 day. "${targetDay.title}" moved to ${formatCycleDayName(idx + 2)} while keeping your rest-day spacing intact.`,
-      estimatedMinutes: 0,
-      exercises: [],
-    };
-
-    plan.days = [...before, skippedEntry, ...shifted];
-    plan.skippedDaysCount = (plan.skippedDaysCount ?? 0) + 1;
-    plan.cycleLengthDays = plan.days.length;
+    const res = refitRemainingDaysLocal(plan, store.user.profile!, store.exercises, targetDay, 'skip');
     saveStore(store);
-
-    return {
-      plan,
-      shiftedToDayNumber: idx + 2,
-      message: `Skipped ${targetDay.dayName}. Plan stretched to ${plan.days.length} days — "${targetDay.title}" moved to ${formatCycleDayName(idx + 2)}.`,
-    } as T;
+    return { plan, ...res } as T;
   }
 
-  // Undo a skipped day and pull the stretched schedule back by 1 day
+  // Undo a skipped day and re-fit remaining days through Sunday
   if (pathname.startsWith('/workouts/days/') && pathname.endsWith('/unskip') && method === 'POST') {
     const dayId = pathname.replace('/workouts/days/', '').replace('/unskip', '');
     const plan = store.plans.find((p) => p.isActive) ?? store.plans[0];
     if (!plan) throw new Error('No active workout plan found.');
 
-    const idx = plan.days.findIndex((d) => d.id === dayId);
-    if (idx === -1 || plan.days[idx].status !== 'SKIPPED') {
+    const skippedDay = plan.days.find((d) => d.id === dayId);
+    if (!skippedDay || skippedDay.status !== 'SKIPPED') {
       return { plan, message: 'Day is not skipped.' } as T;
     }
 
-    const remaining = [...plan.days.slice(0, idx), ...plan.days.slice(idx + 1)].map((d, i) => {
-      const num = i + 1;
-      const name = formatCycleDayName(num);
-      return {
-        ...d,
-        dayNumber: num,
-        dayName: name,
-        isExtendedDay: num > 7,
-        originalDayName: d.originalDayName === name ? null : d.originalDayName,
-      };
-    });
-
-    plan.days = remaining;
-    plan.skippedDaysCount = Math.max(0, (plan.skippedDaysCount ?? 1) - 1);
-    plan.cycleLengthDays = plan.days.length;
+    const res = refitRemainingDaysLocal(plan, store.user.profile!, store.exercises, skippedDay, 'unskip');
     saveStore(store);
-
-    return {
-      plan,
-      message: `Restored schedule — cycle length is now ${plan.days.length} days.`,
-    } as T;
+    return { plan, ...res } as T;
   }
 
   if (pathname.startsWith('/workouts/alternatives/') && method === 'GET') {

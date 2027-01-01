@@ -137,7 +137,12 @@ export default function ProfileSettingsPage() {
       setUser(res.user);
 
       if (regeneratePlan) {
-        await apiRequest('/workouts/generate', { method: 'POST', body: JSON.stringify({}) });
+        const jsDay = new Date().getDay();
+        const startDayNumber = jsDay === 0 ? 7 : jsDay;
+        await apiRequest('/workouts/generate', {
+          method: 'POST',
+          body: JSON.stringify({ startDayNumber }),
+        });
         setMessage('Profile updated and your workout plan was adapted while keeping all saved progress!');
       } else {
         setMessage('Fitness profile saved successfully.');

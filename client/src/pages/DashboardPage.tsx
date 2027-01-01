@@ -87,9 +87,14 @@ export default function DashboardPage() {
   const [skippingToday, setSkippingToday] = useState(false);
   const [skipBanner, setSkipBanner] = useState<string | null>(null);
 
+  const getLocalTodayNumber = () => {
+    const d = new Date().getDay();
+    return d === 0 ? 7 : d;
+  };
+
   const loadDashboard = async () => {
     try {
-      const res = await apiRequest<DashboardData>('/dashboard');
+      const res = await apiRequest<DashboardData>(`/dashboard?today=${getLocalTodayNumber()}`);
       setData(res);
     } finally {
       setLoading(false);
@@ -103,7 +108,10 @@ export default function DashboardPage() {
   const handleQuickGenerate = async () => {
     setGenerating(true);
     try {
-      await apiRequest('/workouts/generate', { method: 'POST', body: JSON.stringify({}) });
+      await apiRequest('/workouts/generate', {
+        method: 'POST',
+        body: JSON.stringify({ startDayNumber: getLocalTodayNumber() }),
+      });
       await loadDashboard();
     } finally {
       setGenerating(false);
@@ -156,19 +164,19 @@ export default function DashboardPage() {
               </span>
             </div>
             <p className="font-display text-base font-bold text-[#0D47A1] dark:text-[#E3F2FD]">
-              Next Up: Day {resumeState.nextWorkoutDayNumber} ({resumeState.nextWorkoutDayName}) — {resumeState.nextWorkoutTitle}
+              Next Up: {resumeState.nextWorkoutDayName || `Day ${resumeState.nextWorkoutDayNumber}`} — {resumeState.nextWorkoutTitle}
             </p>
             <p className="text-xs text-slate-600 dark:text-[#AAC4F5]">
               {resumeState.lastCompletedTitle
                 ? `Last completed: ${resumeState.lastCompletedTitle}${resumeState.lastCompletedAt ? ` (${new Date(resumeState.lastCompletedAt).toLocaleDateString()})` : ''}`
-                : 'Ready to start Day 1 of your current training cycle.'}
+                : 'Ready to start your first scheduled session of the week.'}
             </p>
           </div>
           <Link
             to={`/workouts?day=${resumeState.nextWorkoutDayNumber}`}
             className="btn-primary shrink-0"
           >
-            <Play className="h-4 w-4" /> Resume Day {resumeState.nextWorkoutDayNumber}
+            <Play className="h-4 w-4" /> Resume {resumeState.nextWorkoutDayName || `Day ${resumeState.nextWorkoutDayNumber}`}
           </Link>
         </div>
       )}
@@ -295,7 +303,7 @@ export default function DashboardPage() {
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#2196F3] bg-[#E3F2FD] px-3 py-1.5 text-xs font-semibold text-[#0D47A1] hover:bg-[#90CAF9]/40 dark:border-[#2196F3]/50 dark:bg-[#0D47A1]/30 dark:text-[#E3F2FD]"
                     >
                       <SkipForward className="h-3.5 w-3.5" />
-                      {skippingToday ? 'Stretching...' : 'Skip Today'}
+                      {skippingToday ? 'Adapting...' : 'Skip Today'}
                     </button>
                   </>
                 )}
@@ -326,7 +334,7 @@ export default function DashboardPage() {
           ) : todayWorkout?.status === 'SKIPPED' ? (
             <div className="mt-5 rounded-xl border border-dashed border-[#0D47A1]/70 bg-[#E3F2FD]/65 p-5 dark:border-[#2196F3]/60 dark:bg-[#0D47A1]/25">
               <p className="text-sm font-semibold text-[#0D47A1] dark:text-[#90CAF9]">
-                Skipped Today — Plan Stretched Forward
+                Skipped Today — Remaining Week Adapted to Sunday
               </p>
               <p className="mt-2 text-sm text-slate-700 dark:text-[#E3F2FD]">
                 {todayWorkout.recoveryNotes}
@@ -434,8 +442,8 @@ export default function DashboardPage() {
                 <h2 className="font-display text-lg font-bold">Weekly Schedule</h2>
               </div>
               <span className="font-mono text-xs text-slate-500 dark:text-[#AAC4F5]">
-                {activePlan.daysPerWeek} workouts · {activePlan.cycleLengthDays ?? activePlan.schedule.length}-day cycle
-                {(activePlan.skippedDaysCount ?? 0) > 0 ? ` (+${activePlan.skippedDaysCount} stretched)` : ''}
+                {activePlan.schedule.filter((d) => !d.isRestDay && d.status !== 'SKIPPED').length} workouts · ends Sun
+                {(activePlan.skippedDaysCount ?? 0) > 0 ? ` (${activePlan.skippedDaysCount} skipped)` : ''}
               </span>
             </div>
             <div className="flex gap-2 overflow-x-auto pb-1">
@@ -450,8 +458,9 @@ export default function DashboardPage() {
                       : 'border-[#AAC4F5]/60 dark:border-[#0D47A1]/50'
                   }`}
                 >
-                  <p className="font-mono text-[10px] font-bold uppercase text-[#0D47A1]/70 dark:text-[#90CAF9]">
-                    D{d.dayNumber} · {d.dayName.replace(/^Wk \d+ · /, '').slice(0, 3)}
+                  <p className="font-mono text-[10px] font-bold uppercase text-[#0D47A1]/80 dark:text-[#90CAF9]">
+                    {d.dayName.replace(/^Wk \d+ · /, '').slice(0, 3)}
+                    {d.isToday ? ' · Now' : ''}
                   </p>
                   <div className="my-2 flex justify-center">
                     {d.status === 'SKIPPED' ? (
@@ -466,7 +475,7 @@ export default function DashboardPage() {
                   </div>
                   <p className="line-clamp-2 text-[10px] font-medium leading-tight text-slate-600 dark:text-[#AAC4F5]">
                     {d.status === 'SKIPPED'
-                      ? 'Shifted'
+                      ? 'Adapted'
                       : d.isRestDay
                       ? 'Recovery'
                       : d.title.split('—')[0]}

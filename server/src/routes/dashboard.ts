@@ -57,7 +57,12 @@ router.get('/', async (req: AuthenticatedRequest, res: Response, next: NextFunct
     const profile = user?.profile ?? null;
 
     const jsDay = new Date().getDay();
-    const todayNumber = jsDay === 0 ? 7 : jsDay;
+    const fallbackToday = jsDay === 0 ? 7 : jsDay;
+    const queryToday = Number(req.query.today);
+    const todayNumber =
+      Number.isInteger(queryToday) && queryToday >= 1 && queryToday <= 7
+        ? queryToday
+        : fallbackToday;
     const todayWorkout = activePlan?.days.find((d) => d.dayNumber === todayNumber) ?? null;
 
     const resumeState = computeResumeState(

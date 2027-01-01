@@ -382,8 +382,13 @@ export default function AssessmentPage() {
 
       setUser(res.user);
 
-      // Adapt/generate personalized workout plan (backend archives old plans & preserves all logs/PRs/progress)
-      await apiRequest('/workouts/generate', { method: 'POST', body: JSON.stringify({}) });
+      // Adapt/generate personalized workout plan anchored to today's actual weekday through Sunday
+      const jsDay = new Date().getDay();
+      const startDayNumber = jsDay === 0 ? 7 : jsDay;
+      await apiRequest('/workouts/generate', {
+        method: 'POST',
+        body: JSON.stringify({ startDayNumber }),
+      });
 
       if (isCompleted) {
         setSavedNotice(
