@@ -1,9 +1,30 @@
+export type MealCuisine = 'filipino' | 'classic';
+
 export interface MealOptionTemplate {
   id: string;
   title: string;
   description: string;
   tags: string[]; // 'omnivore' | 'vegetarian' | 'vegan' | 'dairy_free' | 'gluten_free'
   phases?: ('bulking' | 'cutting' | 'maintenance')[];
+  imageUrl?: string | null;
+  youtubeUrl?: string | null;
+  ingredients?: string[];
+  instructions?: string;
+  source?: 'themealdb_filipino' | 'curated_filipino' | 'curated_classic';
+}
+
+export interface ExternalFilipinoMealDto {
+  id: string;
+  externalId: string;
+  slot: MealSlotKey;
+  title: string;
+  description: string;
+  tags: string[];
+  imageUrl: string | null;
+  youtubeUrl: string | null;
+  ingredients: string[];
+  instructions: string;
+  source: 'themealdb_filipino';
 }
 
 export interface StapleFoodOption {
@@ -299,28 +320,314 @@ export function dateSeedNumber(dateKey: string): number {
   return hash;
 }
 
+export const FILIPINO_MEAL_POOLS: Record<MealSlotKey, MealOptionTemplate[]> = {
+  Breakfast: [
+    {
+      id: 'ph-bf-1',
+      title: 'Lean Tapsilog (Beef Tapa, Garlic Rice & Boiled Eggs)',
+      description: 'Pan-seared lean beef sirloin tapa with light soy-calamansi marinade, 1 cup sinangag (light oil), 2 boiled/poached eggs, and sliced tomatoes.',
+      tags: ['omnivore', 'dairy_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-bf-2',
+      title: 'Tortang Talong with Canned Tuna & Steamed Rice',
+      description: 'Charred eggplant omelet folded with drained canned tuna in water (3 eggs) served with warm rice and calamansi-soy dip.',
+      tags: ['omnivore', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-bf-3',
+      title: 'Bangsilog (Grilled Bangus, Eggs & Cucumber Salad)',
+      description: 'Pan-grilled boneless bangus (milkfish) instead of deep-fried, 2 eggs, steamed rice, and vinegar-cucumber side salad.',
+      tags: ['omnivore', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-bf-4',
+      title: 'High-Protein Arroz Caldo with Chicken & Boiled Eggs',
+      description: 'Ginger-garlic rice porridge loaded with shredded skinless chicken breast, 2 hard-boiled eggs, spring onions, and calamansi.',
+      tags: ['omnivore', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-bf-5',
+      title: 'Pandesal, Scrambled Eggs & Natural Peanut Butter',
+      description: '3–4 warm pandesal paired with 3 scrambled eggs with tomatoes/onions and 1 tbsp peanut butter for quick pre-gym fuel.',
+      tags: ['omnivore', 'vegetarian', 'dairy_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-bf-6',
+      title: 'Oatmeal Champorado with Protein Milk & Saba Banana',
+      description: 'Rolled oats simmered with pure unsweetened tablea/cocoa, mixed with skim/soy milk (or protein scoop) and sliced saba banana.',
+      tags: ['omnivore', 'vegetarian', 'vegan', 'dairy_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-bf-v1',
+      title: 'Ginisang Tokwa & Kangkong over Garlic Rice',
+      description: 'Firm tokwa (tofu) pan-seared with garlic, onions, kangkong, and light soy-calamansi served over steamed or garlic rice.',
+      tags: ['vegan', 'vegetarian', 'dairy_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-bf-v2',
+      title: 'High-Protein Warm Taho Bowl & Boiled Saba',
+      description: 'Generous bowl of warm silken tofu (taho) with light arnibal/cinnamon paired with 2 boiled saba bananas and roasted peanuts.',
+      tags: ['vegan', 'vegetarian', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+  ],
+  Lunch: [
+    {
+      id: 'ph-ln-1',
+      title: 'Skinless Chicken Adobo, Steamed Rice & Boiled Egg',
+      description: '180g skinless chicken breast braised in vinegar, garlic, bay leaf, and light soy sauce (minimal oil) with rice and 1 boiled egg.',
+      tags: ['omnivore', 'dairy_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-ln-2',
+      title: 'Chicken Tinola with Malunggay, Sayote & Rice',
+      description: 'Clean ginger broth simmered with chicken breast/thigh (trimmed), sayote/green papaya, and generous malunggay leaves over steamed rice.',
+      tags: ['omnivore', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-ln-3',
+      title: 'Inihaw na Manok (Chicken Inasal) & Ensaladang Talong',
+      description: 'Char-grilled lemongrass-calamansi chicken breast/quarter paired with steamed rice and grilled eggplant-tomato salad.',
+      tags: ['omnivore', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-ln-4',
+      title: 'Sinigang na Isda / Baboy (Lean) with Kangkong & Sitaw',
+      description: 'Tamarind soup loaded with lean pork tenderloin or bangus/tanigue, kangkong, sitaw, okra, and radish served with measured rice.',
+      tags: ['omnivore', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-ln-5',
+      title: 'Ginisang Monggo with Tokwa, Malunggay & Grilled Fish',
+      description: 'Hearty mung bean stew packed with plant fiber and protein, pan-seared tokwa, malunggay leaves, and grilled tilapia/galunggong.',
+      tags: ['omnivore', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-ln-6',
+      title: 'Lean Pork / Chicken Giniling with Carrots & Potatoes',
+      description: 'Tomato-simmered lean ground chicken or pork with diced potatoes, carrots, green peas, and steamed jasmine rice.',
+      tags: ['omnivore', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-ln-v1',
+      title: 'Ginisang Monggo with Crispy Tokwa & Malunggay',
+      description: 'Protein-rich mung bean stew loaded with ampalaya/malunggay leaves and air-fried or pan-seared tokwa over steamed rice.',
+      tags: ['vegan', 'vegetarian', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-ln-v2',
+      title: 'Tokwa Adobo & Sitaw (Green Beans) Rice Bowl',
+      description: 'Firm tofu cubes and sitaw simmered in classic Filipino garlic-vinegar-soy adobo sauce served with steamed rice.',
+      tags: ['vegan', 'vegetarian', 'dairy_free'],
+      source: 'curated_filipino',
+    },
+  ],
+  Dinner: [
+    {
+      id: 'ph-dn-1',
+      title: 'Nilagang Manok / Lean Baka with Pechay & Saba',
+      description: 'Comforting clear peppercorn soup with lean beef or chicken, pechay, cabbage, potatoes, and sweet saba banana.',
+      tags: ['omnivore', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-dn-2',
+      title: 'Paksiw na Bangus / Tilapia with Ampalaya & Talong',
+      description: 'Vinegar-ginger simmered fish with bitter melon and eggplant—high protein, low oil, and great for lean recovery dinners.',
+      tags: ['omnivore', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-dn-3',
+      title: 'Bistek Tagalog (Lean Beef) with Caramelized Onions & Rice',
+      description: 'Thinly sliced lean beef marinated in calamansi and soy sauce, topped with onion rings alongside steamed broccoli/pechay.',
+      tags: ['omnivore', 'dairy_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-dn-4',
+      title: 'Ginataang Manok with Kalabasa & Sitaw (Light Coconut)',
+      description: 'Chicken breast simmered in light coconut milk with ginger, squash, and string beans—rich in micronutrients and protein.',
+      tags: ['omnivore', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-dn-5',
+      title: 'Sardines / Tuna Misua Soup with Patola & Boiled Egg',
+      description: 'Ultra-budget 10-minute high-protein Filipino soup with sardines or tuna, patola (sponge gourd), misua noodles, and 1 egg.',
+      tags: ['omnivore', 'dairy_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-dn-6',
+      title: 'Grilled Tilapia, Pinakbet Veggies & Measured Rice',
+      description: 'Whole grilled tilapia paired with sautéed kalabasa, sitaw, okra, and talong for a high-satiety dinner.',
+      tags: ['omnivore', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-dn-v1',
+      title: 'Ginataang Kalabasa, Sitaw & Pan-Seared Tokwa',
+      description: 'Squash and string beans simmered in light coconut milk with golden seared tofu cubes and steamed rice.',
+      tags: ['vegan', 'vegetarian', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-dn-v2',
+      title: 'Pinakbet with Extra Tokwa & Steamed Kamote',
+      description: 'Classic mixed Filipino vegetables (kalabasa, talong, okra, sitaw) paired with protein-packed tokwa and boiled sweet potato.',
+      tags: ['vegan', 'vegetarian', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+  ],
+  'Snack / Post-Workout': [
+    {
+      id: 'ph-sn-1',
+      title: 'Boiled Saba Bananas & 2 Hard-Boiled Eggs',
+      description: 'Classic palengke post-workout combo: clean slow-release carbs from 2 saba bananas plus 12–14g complete protein from eggs.',
+      tags: ['omnivore', 'vegetarian', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-sn-2',
+      title: 'Boiled Kamote (Sweet Potato) & Tuna in Water',
+      description: 'Affordable, high-volume Pinoy gym snack: 1 medium boiled kamote paired with 1 drained can of tuna + calamansi & pepper.',
+      tags: ['omnivore', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-sn-3',
+      title: 'High-Protein Taho (Less Arnibal) & Roasted Peanuts',
+      description: 'Warm silken tofu with minimal brown sugar syrup plus a small handful of nilagang mani (boiled peanuts) for muscle recovery.',
+      tags: ['omnivore', 'vegetarian', 'vegan', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-sn-4',
+      title: 'Pan-Seared Tokwa with Toyo-Calamansi & Saba',
+      description: '150g crispy pan-seared firm tofu dipped in vinegar-soy-garlic sauce alongside 1 boiled saba banana.',
+      tags: ['omnivore', 'vegetarian', 'vegan', 'dairy_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-sn-5',
+      title: 'Pandesal Tuna Melt / Egg Sandwich',
+      description: '2–3 pandesal stuffed with seasoned tuna or mashed boiled eggs and calamansi for quick post-lifting carbs + protein.',
+      tags: ['omnivore', 'dairy_free'],
+      source: 'curated_filipino',
+    },
+    {
+      id: 'ph-sn-6',
+      title: 'Nilagang Mani (Boiled Peanuts) & Lakatan Banana',
+      description: 'Budget street-side bulking snack offering easy calories, potassium, and plant protein after heavy training.',
+      tags: ['omnivore', 'vegetarian', 'vegan', 'dairy_free', 'gluten_free'],
+      source: 'curated_filipino',
+    },
+  ],
+};
+
+export const FILIPINO_EVERYDAY_FOODS: StapleFoodOption[] = [
+  { name: 'Itlog (Whole Eggs)', serving: '2 large eggs', calories: 145, proteinG: 12, carbsG: 1, fatG: 10, category: 'protein', tags: ['vegetarian', 'gluten_free', 'dairy_free'], bestFor: ['bulking', 'cutting', 'maintenance'] },
+  { name: 'Manok (Skinless Chicken Breast)', serving: '150g cooked', calories: 248, proteinG: 46, carbsG: 0, fatG: 5, category: 'protein', tags: ['gluten_free', 'dairy_free'], bestFor: ['cutting', 'bulking', 'maintenance'] },
+  { name: 'Canned Tuna in Water (Drained)', serving: '1 can (120g)', calories: 130, proteinG: 28, carbsG: 0, fatG: 1, category: 'protein', tags: ['gluten_free', 'dairy_free'], bestFor: ['cutting', 'maintenance'] },
+  { name: 'Tokwa (Firm Tofu)', serving: '150g block', calories: 135, proteinG: 15, carbsG: 3, fatG: 7, category: 'protein', tags: ['vegan', 'vegetarian', 'dairy_free', 'gluten_free'], bestFor: ['cutting', 'bulking', 'maintenance'] },
+  { name: 'Bangus / Tilapia (Grilled)', serving: '150g fillet', calories: 210, proteinG: 34, carbsG: 0, fatG: 8, category: 'protein', tags: ['gluten_free', 'dairy_free'], bestFor: ['cutting', 'bulking', 'maintenance'] },
+  { name: 'Canned Sardines (Tomato Sauce)', serving: '1 small can', calories: 175, proteinG: 21, carbsG: 3, fatG: 9, category: 'protein', tags: ['gluten_free', 'dairy_free'], bestFor: ['bulking', 'cutting', 'maintenance'] },
+  { name: 'Ginisang Monggo (Cooked Mung Beans)', serving: '1 cup (200g)', calories: 212, proteinG: 14, carbsG: 38, fatG: 1, category: 'protein', tags: ['vegan', 'vegetarian', 'dairy_free', 'gluten_free'], bestFor: ['bulking', 'cutting', 'maintenance'] },
+  { name: 'Lean Beef (Tapa / Giniling)', serving: '150g cooked', calories: 300, proteinG: 38, carbsG: 0, fatG: 15, category: 'protein', tags: ['gluten_free', 'dairy_free'], bestFor: ['bulking', 'maintenance'] },
+  { name: 'Taho (Silken Tofu, Less Syrup)', serving: '250g cup', calories: 155, proteinG: 14, carbsG: 15, fatG: 5, category: 'protein', tags: ['vegan', 'vegetarian', 'dairy_free', 'gluten_free'], bestFor: ['bulking', 'cutting', 'maintenance'] },
+  { name: 'Kanin (Steamed White Rice)', serving: '1 cup (180g)', calories: 230, proteinG: 4, carbsG: 50, fatG: 1, category: 'carb', tags: ['vegan', 'vegetarian', 'gluten_free', 'dairy_free'], bestFor: ['bulking', 'maintenance'] },
+  { name: 'Saba Banana (Boiled)', serving: '2 medium pieces', calories: 190, proteinG: 2, carbsG: 48, fatG: 0, category: 'carb', tags: ['vegan', 'vegetarian', 'gluten_free', 'dairy_free'], bestFor: ['bulking', 'cutting', 'maintenance'] },
+  { name: 'Kamote (Boiled Sweet Potato)', serving: '200g medium', calories: 172, proteinG: 3, carbsG: 40, fatG: 0, category: 'carb', tags: ['vegan', 'vegetarian', 'gluten_free', 'dairy_free'], bestFor: ['cutting', 'bulking', 'maintenance'] },
+  { name: 'Pandesal', serving: '2 medium pieces', calories: 180, proteinG: 6, carbsG: 34, fatG: 2, category: 'carb', tags: ['vegan', 'vegetarian', 'dairy_free'], bestFor: ['bulking', 'maintenance'] },
+  { name: 'Rolled Oats (Oatmeal)', serving: '80g dry', calories: 305, proteinG: 11, carbsG: 54, fatG: 5, category: 'carb', tags: ['vegan', 'vegetarian', 'dairy_free'], bestFor: ['bulking', 'cutting', 'maintenance'] },
+  { name: 'Nilagang Mani (Boiled Peanuts)', serving: '50g shelled', calories: 160, proteinG: 7, carbsG: 10, fatG: 11, category: 'fat', tags: ['vegan', 'vegetarian', 'gluten_free', 'dairy_free'], bestFor: ['bulking', 'maintenance'] },
+  { name: 'Natural Peanut Butter', serving: '2 tbsp (32g)', calories: 190, proteinG: 7, carbsG: 7, fatG: 16, category: 'fat', tags: ['vegan', 'vegetarian', 'gluten_free', 'dairy_free'], bestFor: ['bulking'] },
+  { name: 'Malunggay, Kangkong & Pechay', serving: '2 cups cooked', calories: 55, proteinG: 5, carbsG: 9, fatG: 0, category: 'produce', tags: ['vegan', 'vegetarian', 'gluten_free', 'dairy_free'], bestFor: ['cutting', 'bulking', 'maintenance'] },
+  { name: 'Talong, Sitaw & Kalabasa (Pinakbet Mix)', serving: '2 cups cooked', calories: 85, proteinG: 4, carbsG: 18, fatG: 0, category: 'produce', tags: ['vegan', 'vegetarian', 'gluten_free', 'dairy_free'], bestFor: ['cutting', 'maintenance'] },
+];
+
 export function filterMealsForDiet(
   slot: MealSlotKey,
-  dietaryPreferences: string[]
+  dietaryPreferences: string[],
+  cuisine: MealCuisine = 'filipino',
+  apiFilipinoMeals: ExternalFilipinoMealDto[] = []
 ): MealOptionTemplate[] {
   const prefs = new Set(dietaryPreferences.map((p) => p.toLowerCase()));
-  const pool = MEAL_POOLS[slot];
-  const filtered = pool.filter((m) => {
+  const basePool: MealOptionTemplate[] =
+    cuisine === 'filipino' ? FILIPINO_MEAL_POOLS[slot] : MEAL_POOLS[slot];
+
+  let combined: MealOptionTemplate[] = basePool;
+  if (cuisine === 'filipino' && apiFilipinoMeals.length > 0) {
+    const apiForSlot: MealOptionTemplate[] = apiFilipinoMeals
+      .filter((m) => m.slot === slot)
+      .map((m) => ({
+        id: m.id,
+        title: m.title,
+        description: m.description,
+        tags: m.tags,
+        imageUrl: m.imageUrl,
+        youtubeUrl: m.youtubeUrl,
+        ingredients: m.ingredients,
+        instructions: m.instructions,
+        source: 'themealdb_filipino',
+      }));
+    // Interleave live TheMealDB Filipino API recipes with curated Filipino fitness meals
+    const seenTitles = new Set<string>();
+    const merged: MealOptionTemplate[] = [];
+    const maxLen = Math.max(apiForSlot.length, basePool.length);
+    for (let i = 0; i < maxLen; i++) {
+      if (apiForSlot[i]) {
+        const key = apiForSlot[i].title.toLowerCase();
+        if (!seenTitles.has(key)) {
+          seenTitles.add(key);
+          merged.push(apiForSlot[i]);
+        }
+      }
+      if (basePool[i]) {
+        const key = basePool[i].title.toLowerCase();
+        if (!seenTitles.has(key)) {
+          seenTitles.add(key);
+          merged.push(basePool[i]);
+        }
+      }
+    }
+    combined = merged;
+  }
+
+  const filtered = combined.filter((m) => {
     if (prefs.has('vegan') && !m.tags.includes('vegan')) return false;
     if (prefs.has('vegetarian') && !m.tags.includes('vegetarian') && !m.tags.includes('vegan')) return false;
     if (prefs.has('dairy_free') && !m.tags.includes('dairy_free')) return false;
     if (prefs.has('gluten_free') && !m.tags.includes('gluten_free')) return false;
     return true;
   });
-  return filtered.length > 0 ? filtered : pool;
+  return filtered.length > 0 ? filtered : combined;
 }
 
 export function filterStaplesForDiet(
   phase: 'bulking' | 'cutting',
-  dietaryPreferences: string[]
+  dietaryPreferences: string[],
+  cuisine: MealCuisine = 'filipino'
 ): StapleFoodOption[] {
   const prefs = new Set(dietaryPreferences.map((p) => p.toLowerCase()));
-  const filtered = EXPANDED_EVERYDAY_FOODS.filter((f) => {
+  const sourceList = cuisine === 'filipino' ? FILIPINO_EVERYDAY_FOODS : EXPANDED_EVERYDAY_FOODS;
+  const filtered = sourceList.filter((f) => {
     if (!f.bestFor.includes(phase)) return false;
     if (prefs.has('vegan') && !f.tags.includes('vegan')) return false;
     if (prefs.has('vegetarian') && !f.tags.includes('vegetarian') && !f.tags.includes('vegan')) return false;
@@ -328,7 +635,7 @@ export function filterStaplesForDiet(
     if (prefs.has('gluten_free') && !f.tags.includes('gluten_free')) return false;
     return true;
   });
-  return filtered.length > 0 ? filtered : EXPANDED_EVERYDAY_FOODS.filter((f) => f.bestFor.includes(phase));
+  return filtered.length > 0 ? filtered : sourceList.filter((f) => f.bestFor.includes(phase));
 }
 
 export function pickRotatedStaples(

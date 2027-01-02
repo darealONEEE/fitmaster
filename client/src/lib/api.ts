@@ -36,7 +36,8 @@ function isCacheableRead(method: string, path: string): boolean {
     path === '/exercises/meta/filters' ||
     path.startsWith('/exercises?') ||
     path === '/exercises' ||
-    path.startsWith('/exercises/demo?')
+    path.startsWith('/exercises/demo?') ||
+    path === '/nutrition/filipino-meals'
   );
 }
 

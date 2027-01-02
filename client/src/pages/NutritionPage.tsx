@@ -2,8 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Calendar,
+  ChevronDown,
+  ChevronUp,
   Droplets,
+  ExternalLink,
   Flame,
+  Globe,
   Minus,
   Plus,
   RefreshCw,
@@ -16,10 +20,12 @@ import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
 import {
   dateSeedNumber,
+  ExternalFilipinoMealDto,
   filterMealsForDiet,
   filterStaplesForDiet,
   getLocalDateKey,
   MEAL_SLOT_SHARES,
+  MealCuisine,
   MealSlotKey,
   pickRotatedStaples,
 } from '../data/nutritionPools';
@@ -71,6 +77,13 @@ export default function NutritionPage() {
   const [data, setData] = useState<NutritionResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [foodTab, setFoodTab] = useState<'bulking' | 'cutting'>('bulking');
+  const [cuisine, setCuisine] = useState<MealCuisine>(() => {
+    const saved = localStorage.getItem('fitmaster_meal_cuisine');
+    return saved === 'classic' ? 'classic' : 'filipino';
+  });
+  const [apiFilipinoMeals, setApiFilipinoMeals] = useState<ExternalFilipinoMealDto[]>([]);
+  const [filipinoApiSource, setFilipinoApiSource] = useState<string | null>(null);
+  const [openRecipeSlot, setOpenRecipeSlot] = useState<string | null>(null);
 
   const userKey = user?.id ?? 'account';
   const waterStorageKey = `fitmaster_water_${userKey}_${todayKey}`;
@@ -154,13 +167,32 @@ export default function NutritionPage() {
   }, [waterStorageKey, mealOffsetKey, foodOffsetKey]);
 
   useEffect(() => {
-    apiRequest<NutritionResponse>('/nutrition/plan')
-      .then((res) => {
-        setData(res);
-        setFoodTab(res.targets.phase === 'cutting' ? 'cutting' : 'bulking');
+    Promise.all([
+      apiRequest<NutritionResponse>('/nutrition/plan'),
+      apiRequest<{ source: string; meals: ExternalFilipinoMealDto[] }>('/nutrition/filipino-meals').catch(
+        () => ({ source: 'fallback', meals: [] as ExternalFilipinoMealDto[] })
+      ),
+    ])
+      .then(([planRes, phRes]) => {
+        setData(planRes);
+        setFoodTab(planRes.targets.phase === 'cutting' ? 'cutting' : 'bulking');
+        if (Array.isArray(phRes?.meals)) {
+          setApiFilipinoMeals(phRes.meals);
+          setFilipinoApiSource(phRes.source);
+        }
       })
       .finally(() => setLoading(false));
   }, []);
+
+  const handleCuisineChange = (next: MealCuisine) => {
+    setCuisine(next);
+    setOpenRecipeSlot(null);
+    try {
+      localStorage.setItem('fitmaster_meal_cuisine', next);
+    } catch {
+      // ignore
+    }
+  };
 
   const updateWater = (next: number) => {
     const clamped = Math.max(0, Math.min(24, next));
@@ -218,14 +250,20 @@ export default function NutritionPage() {
     if (!data) return [];
     const prefs = data.profileSummary.dietaryPreferences || [];
     return MEAL_SLOTS.map((slot, idx) => {
-      const pool = filterMealsForDiet(slot, prefs);
+      const pool = filterMealsForDiet(slot, prefs, cuisine, apiFilipinoMeals);
       const offset = mealOffsets[slot] ?? 0;
       const picked = pool[(dailySeed + idx * 3 + offset) % pool.length];
       const share = MEAL_SLOT_SHARES[slot];
       return {
+        id: picked.id,
         meal: slot,
         title: picked.title,
         description: picked.description,
+        imageUrl: picked.imageUrl ?? null,
+        youtubeUrl: picked.youtubeUrl ?? null,
+        ingredients: picked.ingredients ?? [],
+        instructions: picked.instructions ?? '',
+        source: picked.source ?? (cuisine === 'filipino' ? 'curated_filipino' : 'curated_classic'),
         approxMacros: {
           calories: Math.round(data.targets.dailyCalories * share),
           proteinG: Math.round(data.targets.proteinG * share),
@@ -233,15 +271,15 @@ export default function NutritionPage() {
         poolCount: pool.length,
       };
     });
-  }, [data, dailySeed, mealOffsets]);
+  }, [data, dailySeed, mealOffsets, cuisine, apiFilipinoMeals]);
 
   const displayedFoods = useMemo(() => {
     if (!data) return [];
     const prefs = data.profileSummary.dietaryPreferences || [];
-    const pool = filterStaplesForDiet(foodTab, prefs);
+    const pool = filterStaplesForDiet(foodTab, prefs, cuisine);
     const offset = foodOffsets[foodTab] ?? 0;
     return pickRotatedStaples(pool, dailySeed + offset * 3 + (foodTab === 'cutting' ? 5 : 0), 8);
-  }, [data, foodTab, dailySeed, foodOffsets]);
+  }, [data, foodTab, dailySeed, foodOffsets, cuisine]);
 
   if (loading) {
     return <div className="h-64 animate-pulse rounded-2xl bg-slate-200 dark:bg-slate-800/60" />;
@@ -333,53 +371,169 @@ export default function NutritionPage() {
         <div className="card p-6 lg:col-span-7">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Utensils className="h-5 w-5 text-[#2196F3] dark:text-[#90CAF9]" />
                 <h2 className="font-display text-xl font-bold">Practical Daily Meal Suggestions</h2>
               </div>
               <p className="mt-1 text-xs text-slate-500">
-                Auto-refreshes every day · Tailored to ({data.profileSummary.dietaryPreferences.map((d) => d.replace(/_/g, ' ')).join(', ')})
+                Auto-refreshes every day ·{' '}
+                {cuisine === 'filipino'
+                  ? apiFilipinoMeals.length > 0 && filipinoApiSource?.includes('themealdb')
+                    ? 'Powered by TheMealDB Filipino API + Pinoy Fitness Kitchen'
+                    : 'Filipino Fitness Kitchen (Everyday Pinoy Meals)'
+                  : `Tailored to (${data.profileSummary.dietaryPreferences.map((d) => d.replace(/_/g, ' ')).join(', ')})`}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={regenerateAllMeals}
-              className="btn-secondary py-1.5 text-xs"
-            >
-              <RefreshCw className="h-3.5 w-3.5 text-[#2196F3]" /> Regenerate All
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border border-[#AAC4F5] bg-[#E3F2FD]/70 p-0.5 dark:border-[#0D47A1] dark:bg-[#071426]">
+                <button
+                  type="button"
+                  onClick={() => handleCuisineChange('filipino')}
+                  className={`rounded-md px-2.5 py-1 text-xs font-bold transition-colors ${
+                    cuisine === 'filipino'
+                      ? 'bg-[#0D47A1] text-white dark:bg-[#2196F3]'
+                      : 'text-[#0D47A1] dark:text-[#AAC4F5]'
+                  }`}
+                >
+                  Filipino
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCuisineChange('classic')}
+                  className={`rounded-md px-2.5 py-1 text-xs font-bold transition-colors ${
+                    cuisine === 'classic'
+                      ? 'bg-[#0D47A1] text-white dark:bg-[#2196F3]'
+                      : 'text-[#0D47A1] dark:text-[#AAC4F5]'
+                  }`}
+                >
+                  Classic
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={regenerateAllMeals}
+                className="btn-secondary py-1.5 text-xs"
+              >
+                <RefreshCw className="h-3.5 w-3.5 text-[#2196F3]" /> Regenerate All
+              </button>
+            </div>
           </div>
 
           <div className="mt-4 space-y-3">
-            {dailyMeals.map((m) => (
-              <div
-                key={m.meal}
-                className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-[#0D47A1]/50 dark:bg-[#060E1F]/65"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#2196F3] dark:text-[#90CAF9]">
-                    {m.meal}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-500">
-                      ~{m.approxMacros.calories} kcal • ~{m.approxMacros.proteinG}g protein
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => regenerateMealSlot(m.meal)}
-                      title={`Regenerate ${m.meal}`}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#AAC4F5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0D47A1] transition-colors hover:border-[#2196F3] hover:bg-[#E3F2FD] dark:border-[#0D47A1] dark:bg-[#0B1B36] dark:text-[#90CAF9]"
-                    >
-                      <RefreshCw className="h-3 w-3 text-[#2196F3]" /> Swap Meal
-                    </button>
+            {dailyMeals.map((m) => {
+              const hasRecipeDetails = m.ingredients.length > 0 || Boolean(m.instructions);
+              const isRecipeOpen = openRecipeSlot === m.meal;
+              return (
+                <div
+                  key={m.meal}
+                  className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-[#0D47A1]/50 dark:bg-[#060E1F]/65"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#2196F3] dark:text-[#90CAF9]">
+                        {m.meal}
+                      </span>
+                      {m.source === 'themealdb_filipino' && (
+                        <span className="inline-flex items-center gap-1 rounded bg-[#E3F2FD] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#0D47A1] dark:bg-[#0D47A1]/50 dark:text-[#90CAF9]">
+                          <Globe className="h-2.5 w-2.5 text-[#2196F3]" /> TheMealDB PH
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-slate-500">
+                        ~{m.approxMacros.calories} kcal • ~{m.approxMacros.proteinG}g protein
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => regenerateMealSlot(m.meal)}
+                        title={`Regenerate ${m.meal}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#AAC4F5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0D47A1] transition-colors hover:border-[#2196F3] hover:bg-[#E3F2FD] dark:border-[#0D47A1] dark:bg-[#0B1B36] dark:text-[#90CAF9]"
+                      >
+                        <RefreshCw className="h-3 w-3 text-[#2196F3]" /> Swap Meal
+                      </button>
+                    </div>
                   </div>
+
+                  <div className="mt-2 flex items-start gap-3">
+                    {m.imageUrl && (
+                      <img
+                        src={m.imageUrl}
+                        alt={m.title}
+                        loading="lazy"
+                        className="h-16 w-16 shrink-0 rounded-xl border border-[#AAC4F5]/70 object-cover dark:border-[#0D47A1]/60"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <h3 className="font-display text-base font-bold">{m.title}</h3>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                        {m.description}
+                      </p>
+                      {hasRecipeDetails && (
+                        <div className="mt-2 flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setOpenRecipeSlot(isRecipeOpen ? null : m.meal)}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0D47A1] hover:text-[#2196F3] dark:text-[#90CAF9]"
+                          >
+                            {isRecipeOpen ? (
+                              <>
+                                <ChevronUp className="h-3.5 w-3.5" /> Hide Recipe
+                              </>
+                            ) : (
+                              <>
+                                <ChevronDown className="h-3.5 w-3.5" /> View Ingredients &amp; Recipe
+                              </>
+                            )}
+                          </button>
+                          {m.youtubeUrl && (
+                            <a
+                              href={m.youtubeUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2196F3] hover:underline dark:text-[#90CAF9]"
+                            >
+                              Watch Cooking Video <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {hasRecipeDetails && isRecipeOpen && (
+                    <div className="mt-3 space-y-2.5 rounded-xl border border-[#AAC4F5]/60 bg-white p-3.5 text-xs dark:border-[#0D47A1]/60 dark:bg-[#0B1B36]">
+                      {m.ingredients.length > 0 && (
+                        <div>
+                          <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#2196F3] dark:text-[#90CAF9]">
+                            Ingredients
+                          </p>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {m.ingredients.map((ing, i) => (
+                              <span
+                                key={i}
+                                className="rounded-md bg-[#E3F2FD] px-2 py-0.5 text-[11px] font-medium text-[#0D47A1] dark:bg-[#0D47A1]/40 dark:text-[#E3F2FD]"
+                              >
+                                {ing}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {m.instructions && (
+                        <div>
+                          <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#2196F3] dark:text-[#90CAF9]">
+                            Preparation
+                          </p>
+                          <p className="mt-1 whitespace-pre-line leading-relaxed text-slate-600 dark:text-[#AAC4F5]">
+                            {m.instructions}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <h3 className="mt-1.5 font-display text-base font-bold">{m.title}</h3>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                  {m.description}
-                </p>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 
@@ -472,9 +626,13 @@ export default function NutritionPage() {
       <div className="card p-6">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div>
-            <h2 className="font-display text-xl font-bold">Affordable Everyday Foods</h2>
+            <h2 className="font-display text-xl font-bold">
+              {cuisine === 'filipino' ? 'Affordable Everyday Pinoy Foods' : 'Affordable Everyday Foods'}
+            </h2>
             <p className="text-xs text-slate-500">
-              Fresh grocery-friendly staples generated daily — tap Regenerate anytime for new options.
+              {cuisine === 'filipino'
+                ? 'Fresh palengke & grocery-friendly Filipino staples generated daily — tap Regenerate anytime.'
+                : 'Fresh grocery-friendly staples generated daily — tap Regenerate anytime for new options.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

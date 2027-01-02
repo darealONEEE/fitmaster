@@ -2018,6 +2018,10 @@ export async function handleLocalApiRequest<T>(path: string, options: RequestIni
     return computeNutrition(store.user.profile!) as T;
   }
 
+  if (pathname === '/nutrition/filipino-meals' && method === 'GET') {
+    return { source: 'offline_curated', meals: [] } as T;
+  }
+
   if (pathname === '/nutrition/foods/search' && method === 'GET') {
     const q = (params.get('q') || '').trim();
     if (q) {
