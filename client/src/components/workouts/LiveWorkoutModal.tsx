@@ -6,6 +6,8 @@ import {
   BellOff,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Disc,
   Dumbbell,
@@ -580,6 +582,32 @@ export default function LiveWorkoutModal({
     onPlanChanged?.();
   };
 
+  const moveSessionExercise = (fromIdx: number, direction: -1 | 1) => {
+    const toIdx = fromIdx + direction;
+    if (toIdx < 0 || toIdx >= items.length) return;
+    const next = [...items];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    setItems(next);
+    flashNotice(`Moved "${moved.exerciseName}" to #${toIdx + 1}.`);
+
+    const orderedIds = next
+      .map((ex) => ex.dayExerciseId)
+      .filter((id): id is string => Boolean(id));
+    if (orderedIds.length === next.length && orderedIds.length > 0) {
+      apiRequest(`/workouts/days/${day.id}/reorder`, {
+        method: 'PATCH',
+        body: JSON.stringify({ orderedItemIds: orderedIds }),
+      })
+        .then(() => {
+          onPlanChanged?.();
+        })
+        .catch(() => {
+          // Keep live session order even if offline
+        });
+    }
+  };
+
   const totalSets = items.reduce((sum, ex) => sum + ex.sets.length, 0);
   const completedSets = items.reduce((sum, ex) => sum + ex.sets.filter((s) => s.done).length, 0);
   const totalVolumeDisplay = Math.round(
@@ -816,18 +844,44 @@ export default function LiveWorkoutModal({
               return (
                 <div key={ex.uid} className="card p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-[#2196F3]">
-                          {String(exIdx + 1).padStart(2, '0')}
-                        </span>
-                        <h3 className="font-display text-lg font-bold text-[#0D47A1] dark:text-[#E3F2FD]">
-                          {ex.exerciseName}
-                        </h3>
+                    <div className="flex items-start gap-2.5">
+                      {items.length > 1 && (
+                        <div className="flex shrink-0 flex-col gap-1 pt-0.5">
+                          <button
+                            type="button"
+                            disabled={exIdx === 0}
+                            onClick={() => moveSessionExercise(exIdx, -1)}
+                            title="Move exercise earlier"
+                            aria-label={`Move ${ex.exerciseName} up`}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[#AAC4F5] bg-white text-[#0D47A1] transition-colors hover:border-[#2196F3] hover:bg-[#E3F2FD] disabled:cursor-not-allowed disabled:opacity-30 dark:border-[#0D47A1] dark:bg-[#0B1B36] dark:text-[#90CAF9]"
+                          >
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={exIdx === items.length - 1}
+                            onClick={() => moveSessionExercise(exIdx, 1)}
+                            title="Move exercise later"
+                            aria-label={`Move ${ex.exerciseName} down`}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[#AAC4F5] bg-white text-[#0D47A1] transition-colors hover:border-[#2196F3] hover:bg-[#E3F2FD] disabled:cursor-not-allowed disabled:opacity-30 dark:border-[#0D47A1] dark:bg-[#0B1B36] dark:text-[#90CAF9]"
+                          >
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-[#2196F3]">
+                            {String(exIdx + 1).padStart(2, '0')}
+                          </span>
+                          <h3 className="font-display text-lg font-bold text-[#0D47A1] dark:text-[#E3F2FD]">
+                            {ex.exerciseName}
+                          </h3>
+                        </div>
+                        <p className="mt-0.5 font-mono text-xs text-slate-500 dark:text-[#AAC4F5]">
+                          Target: {ex.sets.length} × {ex.targetReps} · Rest {ex.restSeconds}s
+                        </p>
                       </div>
-                      <p className="mt-0.5 font-mono text-xs text-slate-500 dark:text-[#AAC4F5]">
-                        Target: {ex.sets.length} × {ex.targetReps} · Rest {ex.restSeconds}s
-                      </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">

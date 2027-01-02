@@ -67,6 +67,14 @@ const resumeCursorSchema = z.object({
   dayNumber: z.number().int().min(1).max(30),
 });
 
+const swapDaySchema = z.object({
+  targetDayId: z.string().min(1),
+});
+
+const reorderExercisesSchema = z.object({
+  orderedItemIds: z.array(z.string().min(1)).min(1),
+});
+
 const planInclude = {
   days: {
     orderBy: { dayNumber: 'asc' as const },
@@ -339,6 +347,150 @@ router.post('/days/:dayId/unskip', async (req: AuthenticatedRequest, res: Respon
     });
 
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Swap two uncompleted (SCHEDULED) days' workouts while keeping real calendar weekdays intact
+router.post('/days/:dayId/swap', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const { targetDayId } = swapDaySchema.parse(req.body);
+    const sourceDayId = String(req.params.dayId);
+
+    if (sourceDayId === targetDayId) {
+      throw new AppError('Choose a different day to swap with.', 400);
+    }
+
+    const [sourceDay, targetDay] = await Promise.all([
+      prisma.workoutDay.findUnique({
+        where: { id: sourceDayId },
+        include: { plan: true, exercises: { select: { id: true } } },
+      }),
+      prisma.workoutDay.findUnique({
+        where: { id: targetDayId },
+        include: { plan: true, exercises: { select: { id: true } } },
+      }),
+    ]);
+
+    if (
+      !sourceDay ||
+      !targetDay ||
+      sourceDay.plan.userId !== req.user!.userId ||
+      targetDay.plan.userId !== req.user!.userId ||
+      sourceDay.planId !== targetDay.planId
+    ) {
+      throw new AppError('Workout days not found in your active plan.', 404);
+    }
+
+    if (
+      sourceDay.status === WorkoutDayStatus.COMPLETED ||
+      targetDay.status === WorkoutDayStatus.COMPLETED
+    ) {
+      throw new AppError('Completed workout days are locked and cannot be swapped.', 400);
+    }
+    if (
+      sourceDay.status === WorkoutDayStatus.SKIPPED ||
+      targetDay.status === WorkoutDayStatus.SKIPPED
+    ) {
+      throw new AppError('Skipped days cannot be swapped. Restore the skipped day first.', 400);
+    }
+
+    const sourceExIds = sourceDay.exercises.map((e) => e.id);
+    const targetExIds = targetDay.exercises.map((e) => e.id);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.workoutDay.update({
+        where: { id: sourceDay.id },
+        data: {
+          title: targetDay.title,
+          isRestDay: targetDay.isRestDay,
+          focusMuscles: targetDay.focusMuscles,
+          warmupNotes: targetDay.warmupNotes,
+          cooldownNotes: targetDay.cooldownNotes,
+          recoveryNotes: targetDay.recoveryNotes,
+          estimatedMinutes: targetDay.estimatedMinutes,
+        },
+      });
+
+      await tx.workoutDay.update({
+        where: { id: targetDay.id },
+        data: {
+          title: sourceDay.title,
+          isRestDay: sourceDay.isRestDay,
+          focusMuscles: sourceDay.focusMuscles,
+          warmupNotes: sourceDay.warmupNotes,
+          cooldownNotes: sourceDay.cooldownNotes,
+          recoveryNotes: sourceDay.recoveryNotes,
+          estimatedMinutes: sourceDay.estimatedMinutes,
+        },
+      });
+
+      if (sourceExIds.length > 0) {
+        await tx.workoutDayExercise.updateMany({
+          where: { id: { in: sourceExIds } },
+          data: { workoutDayId: targetDay.id },
+        });
+      }
+      if (targetExIds.length > 0) {
+        await tx.workoutDayExercise.updateMany({
+          where: { id: { in: targetExIds } },
+          data: { workoutDayId: sourceDay.id },
+        });
+      }
+    });
+
+    const updatedPlan = await prisma.workoutPlan.findUnique({
+      where: { id: sourceDay.planId },
+      include: planInclude,
+    });
+
+    const sourceShort = sourceDay.title.split('—')[0].trim();
+    const targetShort = targetDay.title.split('—')[0].trim();
+    res.json({
+      plan: updatedPlan,
+      message: `Swapped ${sourceDay.dayName} (${sourceShort}) with ${targetDay.dayName} (${targetShort}). ${sourceDay.dayName} is now ${targetShort}.`,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Reorder exercises within a workout day (e.g., move Barbell Squat to #2)
+router.patch('/days/:dayId/reorder', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const { orderedItemIds } = reorderExercisesSchema.parse(req.body);
+    const dayId = String(req.params.dayId);
+
+    const day = await prisma.workoutDay.findUnique({
+      where: { id: dayId },
+      include: { plan: true, exercises: { select: { id: true } } },
+    });
+
+    if (!day || day.plan.userId !== req.user!.userId) {
+      throw new AppError('Workout day not found.', 404);
+    }
+    if (day.status === WorkoutDayStatus.COMPLETED) {
+      throw new AppError('Completed workouts cannot be reordered.', 400);
+    }
+
+    const validIds = new Set(day.exercises.map((e) => e.id));
+    const filteredOrder = orderedItemIds.filter((id) => validIds.has(id));
+    const remainingIds = day.exercises
+      .map((e) => e.id)
+      .filter((id) => !filteredOrder.includes(id));
+    const finalOrder = [...filteredOrder, ...remainingIds];
+
+    await prisma.$transaction(
+      finalOrder.map((id, idx) =>
+        prisma.workoutDayExercise.update({
+          where: { id },
+          data: { orderIndex: idx },
+        })
+      )
+    );
+
+    res.json({ ok: true, orderedItemIds: finalOrder });
   } catch (err) {
     next(err);
   }

@@ -1597,6 +1597,85 @@ export async function handleLocalApiRequest<T>(path: string, options: RequestIni
     return { plan, ...res } as T;
   }
 
+  // Swap two uncompleted (SCHEDULED) days' workouts while keeping real calendar weekdays intact
+  if (pathname.startsWith('/workouts/days/') && pathname.endsWith('/swap') && method === 'POST') {
+    const sourceDayId = pathname.replace('/workouts/days/', '').replace('/swap', '');
+    const targetDayId = String(body.targetDayId || '');
+    const plan = store.plans.find((p) => p.isActive) ?? store.plans[0];
+    if (!plan) throw new Error('No active workout plan found.');
+
+    const sourceDay = plan.days.find((d) => d.id === sourceDayId);
+    const targetDay = plan.days.find((d) => d.id === targetDayId);
+    if (!sourceDay || !targetDay || sourceDay.id === targetDay.id) {
+      throw new Error('Choose a valid day to swap with.');
+    }
+    if (sourceDay.status === 'COMPLETED' || targetDay.status === 'COMPLETED') {
+      throw new Error('Completed workout days are locked and cannot be swapped.');
+    }
+    if (sourceDay.status === 'SKIPPED' || targetDay.status === 'SKIPPED') {
+      throw new Error('Skipped days cannot be swapped. Restore the skipped day first.');
+    }
+
+    const srcSnapshot = {
+      title: sourceDay.title,
+      isRestDay: sourceDay.isRestDay,
+      focusMuscles: [...sourceDay.focusMuscles],
+      warmupNotes: sourceDay.warmupNotes,
+      cooldownNotes: sourceDay.cooldownNotes,
+      recoveryNotes: sourceDay.recoveryNotes,
+      estimatedMinutes: sourceDay.estimatedMinutes,
+      exercises: sourceDay.exercises.map((ex) => ({ ...ex, workoutDayId: targetDay.id })),
+    };
+
+    const tgtSnapshot = {
+      title: targetDay.title,
+      isRestDay: targetDay.isRestDay,
+      focusMuscles: [...targetDay.focusMuscles],
+      warmupNotes: targetDay.warmupNotes,
+      cooldownNotes: targetDay.cooldownNotes,
+      recoveryNotes: targetDay.recoveryNotes,
+      estimatedMinutes: targetDay.estimatedMinutes,
+      exercises: targetDay.exercises.map((ex) => ({ ...ex, workoutDayId: sourceDay.id })),
+    };
+
+    Object.assign(sourceDay, tgtSnapshot);
+    Object.assign(targetDay, srcSnapshot);
+
+    saveStore(store);
+    const srcShort = srcSnapshot.title.split('—')[0].trim();
+    const tgtShort = tgtSnapshot.title.split('—')[0].trim();
+    return {
+      plan,
+      message: `Swapped ${sourceDay.dayName} (${srcShort}) with ${targetDay.dayName} (${tgtShort}). ${sourceDay.dayName} is now ${tgtShort}.`,
+    } as T;
+  }
+
+  // Reorder exercises within a workout day
+  if (pathname.startsWith('/workouts/days/') && pathname.endsWith('/reorder') && method === 'PATCH') {
+    const dayId = pathname.replace('/workouts/days/', '').replace('/reorder', '');
+    const orderedIds = Array.isArray(body.orderedItemIds) ? (body.orderedItemIds as string[]) : [];
+    const plan = store.plans.find((p) => p.isActive) ?? store.plans[0];
+    if (!plan) throw new Error('No active workout plan found.');
+    const day = plan.days.find((d) => d.id === dayId);
+    if (!day) throw new Error('Workout day not found.');
+
+    const byId = new Map(day.exercises.map((e) => [e.id, e]));
+    const nextList: WorkoutDayExercise[] = [];
+    for (const id of orderedIds) {
+      const found = byId.get(id);
+      if (found) {
+        nextList.push(found);
+        byId.delete(id);
+      }
+    }
+    for (const leftover of byId.values()) {
+      nextList.push(leftover);
+    }
+    day.exercises = nextList.map((ex, idx) => ({ ...ex, orderIndex: idx }));
+    saveStore(store);
+    return { ok: true, orderedItemIds: day.exercises.map((e) => e.id) } as T;
+  }
+
   if (pathname.startsWith('/workouts/alternatives/') && method === 'GET') {
     const exId = pathname.replace('/workouts/alternatives/', '');
     const target = store.exercises.find((e) => e.id === exId);

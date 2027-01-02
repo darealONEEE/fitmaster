@@ -2,8 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
+  ArrowLeftRight,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Disc,
   Dumbbell,
@@ -107,6 +110,8 @@ export default function WorkoutPlanPage() {
   const [loadingAlts, setLoadingAlts] = useState(false);
 
   const [addingToDay, setAddingToDay] = useState<WorkoutDay | null>(null);
+  const [swapDayModalSource, setSwapDayModalSource] = useState<WorkoutDay | null>(null);
+  const [swappingDay, setSwappingDay] = useState(false);
 
   const [loggingDay, setLoggingDay] = useState<WorkoutDay | null>(null);
   const [logDurationText, setLogDurationText] = useState('60');
@@ -366,6 +371,86 @@ export default function WorkoutPlanPage() {
 
   const openAddModal = (day: WorkoutDay) => {
     setAddingToDay(day);
+  };
+
+  const handleConfirmDaySwap = async (targetDay: WorkoutDay) => {
+    if (!swapDayModalSource || !plan) return;
+    const sourceDay = swapDayModalSource;
+    setSwappingDay(true);
+    try {
+      const res = await apiRequest<{ plan: WorkoutPlan; message: string }>(
+        `/workouts/days/${sourceDay.id}/swap`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ targetDayId: targetDay.id }),
+        }
+      );
+      setPlan(res.plan);
+      setSwapDayModalSource(null);
+      setSelectedDayNum(sourceDay.dayNumber);
+      showToast(res.message);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not swap workout days.');
+    } finally {
+      setSwappingDay(false);
+    }
+  };
+
+  const moveExerciseOrder = async (day: WorkoutDay, fromIdx: number, direction: -1 | 1) => {
+    if (!plan) return;
+    const toIdx = fromIdx + direction;
+    if (toIdx < 0 || toIdx >= day.exercises.length) return;
+
+    const prevPlan = plan;
+    const reordered = [...day.exercises];
+    const [moved] = reordered.splice(fromIdx, 1);
+    reordered.splice(toIdx, 0, moved);
+    const indexed = reordered.map((ex, i) => ({ ...ex, orderIndex: i }));
+
+    // Optimistic UI update: swap exercise order instantly, roll back on error
+    setPlan({
+      ...plan,
+      days: plan.days.map((d) => (d.id === day.id ? { ...d, exercises: indexed } : d)),
+    });
+
+    try {
+      await apiRequest(`/workouts/days/${day.id}/reorder`, {
+        method: 'PATCH',
+        body: JSON.stringify({ orderedItemIds: indexed.map((ex) => ex.id) }),
+      });
+    } catch (err) {
+      setPlan(prevPlan);
+      showToast(err instanceof Error ? err.message : 'Could not reorder exercise — reverted.');
+    }
+  };
+
+  const hasMuscleOverlap = (musclesA: string[], musclesB: string[]) => {
+    if (musclesA.length === 0 || musclesB.length === 0) return false;
+    const setB = new Set(musclesB.map((m) => m.toLowerCase()));
+    return musclesA.some((m) => setB.has(m.toLowerCase()));
+  };
+
+  const getSwapRecoveryWarning = (sourceDay: WorkoutDay, targetDay: WorkoutDay): string | null => {
+    if (!plan) return null;
+    // After swapping, targetDay's muscles land on sourceDay.dayNumber and vice versa
+    const checkAdjacent = (dayNum: number, incomingMuscles: string[], ignoreDayId: string) => {
+      if (incomingMuscles.length === 0) return false;
+      const neighbors = plan.days.filter(
+        (d) =>
+          d.id !== ignoreDayId &&
+          d.status !== 'SKIPPED' &&
+          !d.isRestDay &&
+          Math.abs(d.dayNumber - dayNum) === 1
+      );
+      return neighbors.some((n) => hasMuscleOverlap(incomingMuscles, n.focusMuscles));
+    };
+
+    const warnSource = checkAdjacent(sourceDay.dayNumber, targetDay.focusMuscles, targetDay.id);
+    const warnTarget = checkAdjacent(targetDay.dayNumber, sourceDay.focusMuscles, sourceDay.id);
+    if (warnSource || warnTarget) {
+      return 'Heads up: places similar muscle groups on back-to-back days — manage fatigue or swap with a Rest Day.';
+    }
+    return null;
   };
 
   const openLogModal = (day: WorkoutDay) => {
@@ -706,6 +791,15 @@ export default function WorkoutPlanPage() {
                     </>
                   ) : (
                     <>
+                      {plan.days.filter((d) => d.id !== activeDay.id && d.status === 'SCHEDULED').length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSwapDayModalSource(activeDay)}
+                          className="btn-secondary text-xs"
+                        >
+                          <ArrowLeftRight className="h-3.5 w-3.5 text-[#2196F3]" /> Swap Day
+                        </button>
+                      )}
                       <button onClick={() => openAddModal(activeDay)} className="btn-secondary text-xs">
                         <Plus className="h-3.5 w-3.5" /> Add Exercise
                       </button>
@@ -863,7 +957,7 @@ export default function WorkoutPlanPage() {
                 <div className="my-6 rounded-xl border border-dashed border-[#0D47A1]/70 bg-[#E3F2FD]/70 p-8 text-center dark:border-[#2196F3]/50 dark:bg-[#0D47A1]/30">
                   <SkipForward className="mx-auto h-8 w-8 text-[#0D47A1] dark:text-[#2196F3]" />
                   <h3 className="mt-3 font-display text-lg font-bold text-[#0D47A1] dark:text-[#E3F2FD]">
-                    Gym Day Skipped — Plan Stretched Forward
+                    Gym Day Skipped — Remaining Week Adapted Through Sunday
                   </h3>
                   <p className="mx-auto mt-2 max-w-lg text-sm text-[#0D47A1]/85 dark:text-[#AAC4F5]">
                     {activeDay.recoveryNotes}
@@ -893,7 +987,31 @@ export default function WorkoutPlanPage() {
                       key={item.id}
                       className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200/90 bg-slate-50/70 p-4 dark:border-[#0D47A1]/50 dark:bg-[#060E1F]/65 sm:flex-row sm:items-center"
                     >
-                      <div className="flex items-start gap-3.5">
+                      <div className="flex items-start gap-3">
+                        {activeDay.exercises.length > 1 && (
+                          <div className="flex shrink-0 flex-col gap-1 pt-0.5">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveExerciseOrder(activeDay, idx, -1)}
+                              title="Move exercise earlier"
+                              aria-label={`Move ${item.exercise.name} up`}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[#AAC4F5] bg-white text-[#0D47A1] transition-colors hover:border-[#2196F3] hover:bg-[#E3F2FD] disabled:cursor-not-allowed disabled:opacity-30 dark:border-[#0D47A1] dark:bg-[#0B1B36] dark:text-[#90CAF9]"
+                            >
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === activeDay.exercises.length - 1}
+                              onClick={() => moveExerciseOrder(activeDay, idx, 1)}
+                              title="Move exercise later"
+                              aria-label={`Move ${item.exercise.name} down`}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[#AAC4F5] bg-white text-[#0D47A1] transition-colors hover:border-[#2196F3] hover:bg-[#E3F2FD] disabled:cursor-not-allowed disabled:opacity-30 dark:border-[#0D47A1] dark:bg-[#0B1B36] dark:text-[#90CAF9]"
+                            >
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                         <button
                           type="button"
                           onClick={() => setDetailExercise(item.exercise)}
@@ -1300,6 +1418,89 @@ export default function WorkoutPlanPage() {
           initialWeightKg={plateCalcTarget.weight}
           onClose={() => setPlateCalcTarget(null)}
         />
+      )}
+
+      {/* Swap Workout Day Modal */}
+      {swapDayModalSource && plan && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
+          onClick={() => setSwapDayModalSource(null)}
+        >
+          <div
+            className="card max-h-[85vh] w-full max-w-lg overflow-y-auto p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#2196F3] dark:text-[#90CAF9]">
+                  Flexible Schedule · Keep Weekly Volume
+                </span>
+                <h3 className="mt-0.5 font-display text-lg font-bold text-[#0D47A1] dark:text-[#E3F2FD]">
+                  Swap {swapDayModalSource.dayName}&apos;s Workout
+                </h3>
+                <p className="mt-1 text-xs text-slate-600 dark:text-[#AAC4F5]">
+                  Currently scheduled: <strong>{swapDayModalSource.title}</strong>. Pick another uncompleted day to swap with — your calendar stays aligned through Sunday.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSwapDayModalSource(null)}
+                className="btn-ghost p-1"
+                aria-label="Close swap modal"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2.5">
+              {plan.days
+                .filter((d) => d.id !== swapDayModalSource.id && d.status === 'SCHEDULED')
+                .map((candidate) => {
+                  const warning = getSwapRecoveryWarning(swapDayModalSource, candidate);
+                  return (
+                    <button
+                      key={candidate.id}
+                      type="button"
+                      disabled={swappingDay}
+                      onClick={() => handleConfirmDaySwap(candidate)}
+                      className="w-full rounded-xl border border-[#AAC4F5] bg-white p-3.5 text-left transition-colors hover:border-[#2196F3] hover:bg-[#E3F2FD]/65 disabled:opacity-60 dark:border-[#0D47A1]/70 dark:bg-[#071426] dark:hover:bg-[#0D47A1]/30"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[11px] font-bold uppercase text-[#2196F3] dark:text-[#90CAF9]">
+                              {candidate.dayName}
+                            </span>
+                            {candidate.dayNumber === todayNumber && (
+                              <span className="rounded bg-[#2196F3] px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
+                                TODAY
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 font-display text-sm font-bold text-[#0D47A1] dark:text-[#E3F2FD]">
+                            {candidate.title}
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-500 dark:text-[#AAC4F5]">
+                            {candidate.isRestDay
+                              ? 'Active Recovery / Rest Day'
+                              : `${candidate.exercises.length} exercises · ~${candidate.estimatedMinutes} min`}
+                          </p>
+                        </div>
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#0D47A1] px-3 py-1.5 text-xs font-bold text-white dark:bg-[#2196F3]">
+                          <ArrowLeftRight className="h-3.5 w-3.5" /> Swap
+                        </span>
+                      </div>
+                      {warning && (
+                        <p className="mt-2 rounded-lg bg-[#E3F2FD] px-2.5 py-1.5 text-[11px] font-medium text-[#0D47A1] dark:bg-[#0D47A1]/40 dark:text-[#90CAF9]">
+                          {warning}
+                        </p>
+                      )}
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Live Interactive Workout Mode */}
